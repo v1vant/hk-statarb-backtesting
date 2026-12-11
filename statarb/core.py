@@ -1,0 +1,130 @@
+"""Small, auditable daily-close backtester for research, not order execution."""
+from __future__ import annotations
+from dataclasses import dataclass
+from math import sqrt, isfinite, log
+from statistics import mean, stdev
+from typing import Sequence
+from datetime import date
+
+@dataclass(frozen=True)
+class Bar:
+    date: str
+    x: float
+    y: float
+
+@dataclass(frozen=True)
+class Costs:
+    # Approximation per side; set these for the instrument, venue and date.
+    commission_bps: float = 0.0
+    tax_bps: float = 0.0
+    slippage_bps: float = 0.0
+    annual_borrow_bps: float = 0.0
+    def __post_init__(self):
+        if any(not isfinite(v) or v < 0 for v in (self.commission_bps,self.tax_bps,self.slippage_bps,self.annual_borrow_bps)):
+            raise ValueError('costs must be finite and non-negative')
+    @property
+    def rate(self):
+        return (self.commission_bps + self.tax_bps + self.slippage_bps) / 10000
+
+@dataclass(frozen=True)
+class Config:
+    lookback: int = 20
+    strategy: str = "spread"
+    entry: float = 2.0
+    exit: float = 0.5
+    gross: float = 1.0
+    initial_cash: float = 1_000_000.0
+    periods_per_year: int = 252
+    def __post_init__(self):
+        if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
+            raise ValueError('invalid strategy configuration')
+
+def validate(bars: Sequence[Bar]):
+    if len(bars) < 3: raise ValueError('at least three bars required')
+    if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
+    try:
+        if any(date.fromisoformat(b.date).isoformat() != b.date for b in bars): raise ValueError
+    except ValueError:
+        raise ValueError('dates must be ISO YYYY-MM-DD') from None
+    if any(a.date >= b.date for a,b in zip(bars,bars[1:])): raise ValueError('dates must be strictly increasing')
+
+def fit_ols(bars: Sequence[Bar]):
+    """Fit y = alpha + beta*x on formation data only."""
+    validate(bars)
+    mx, my = mean(b.x for b in bars), mean(b.y for b in bars)
+    denom = sum((b.x-mx)**2 for b in bars)
+    if denom <= 1e-20: raise ValueError('formation x has zero variance')
+    beta = sum((b.x-mx)*(b.y-my) for b in bars)/denom
+    return my-beta*mx, beta
+
+def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Config(), costs: Costs = Costs(), history: Sequence[Bar] = ()):
+    """Signals use prior closes; fills occur at the current close. Positions are fixed shares.
+
+    history is pre-test data for signal warmup, never traded. The initial test bar
+    receives no return before its close. Open holdings are marked, not liquidated.
+    """
+    validate(bars)
+    if history:
+        validate(history)
+        if history[-1].date >= bars[0].date: raise ValueError('history must precede test')
+    if not all(isfinite(v) for v in (alpha,beta)): raise ValueError('invalid model')
+    def signal_value(b):
+        return log(b.y/b.x) if config.strategy == "ratio" else b.y-alpha-beta*b.x
+    spread = [signal_value(b) for b in history]
+    cash=config.initial_cash
+    qx=qy=0.0
+    state=0
+    rows=[]
+    previous=None
+    for b in bars:
+        # Borrow is charged on prior close short market value for each elapsed bar.
+        borrow = 0.0 if previous is None else (max(-qx*previous.x,0)+max(-qy*previous.y,0))*costs.annual_borrow_bps/10000/config.periods_per_year
+        cash -= borrow
+        equity = cash+qx*b.x+qy*b.y
+        if equity <= 0: raise ValueError('equity exhausted; backtest stopped')
+        z=None
+        if len(spread) >= config.lookback:
+            window=spread[-config.lookback:]
+            sd=stdev(window)
+            if sd > 1e-12: z=(window[-1]-mean(window))/sd
+        new_state=state
+        if z is not None:
+            if state == 0:
+                if z >= config.entry: new_state=-1
+                elif z <= -config.entry: new_state=1
+            elif state == 1 and z >= -config.exit: new_state=0
+            elif state == -1 and z <= config.exit: new_state=0
+        turnover=fee=0.0
+        if new_state != state:
+            # y - beta*x spread, scaled to gross market exposure at fill.
+            if config.strategy == "ratio":
+                target_y = new_state*equity*config.gross/(2*b.y)
+                target_x = -new_state*equity*config.gross/(2*b.x)
+            else:
+                unit_gross = b.y + abs(beta)*b.x
+                size = equity*config.gross/unit_gross if new_state else 0.0
+                target_y = new_state*size
+                target_x = -new_state*beta*size
+            dx,dy=target_x-qx,target_y-qy
+            turnover=abs(dx*b.x)+abs(dy*b.y)
+            fee=turnover*costs.rate
+            cash -= dx*b.x+dy*b.y+fee
+            qx,qy=target_x,target_y
+            state=new_state
+        equity=cash+qx*b.x+qy*b.y
+        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow})
+        spread.append(signal_value(b))
+        previous=b
+    return rows
+
+def metrics(rows, initial_cash=1_000_000.0, periods_per_year=252):
+    if not rows: raise ValueError('empty result')
+    values=[initial_cash]+[r['equity'] for r in rows]
+    returns=[b/a-1 for a,b in zip(values,values[1:])]
+    vol=stdev(returns)*sqrt(periods_per_year) if len(returns)>1 else 0.0
+    peak=initial_cash
+    drawdown=0.0
+    for value in values[1:]:
+        peak=max(peak,value)
+        drawdown=min(drawdown,value/peak-1)
+    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'borrow':sum(r['borrow'] for r in rows)}
