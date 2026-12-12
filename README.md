@@ -28,6 +28,14 @@ python3 -m statarb --fill-at open --output open-results.csv
 
 Add `--report /tmp/pair-report.json` to save the full pair configuration, formation and result dates, fit and fold details, Python version, and SHA-256 hashes of the supplied price and fee files and generated daily output. The synthetic run records its generator parameters instead of an input hash. Retain the exact code revision and input files separately; the report does not verify data provenance or detect changes made while a run is in progress.
 
+A dependency-free integration check exercises import, split handling, symbol-specific fees, open fills, distance-based universe selection, volume constraints, and the ledger and risk reports together:
+
+```bash
+python3 -m unittest discover -s tests -p test_research_pipeline.py -v
+```
+
+The test uses synthetic data and checks accounting and date alignment; it does not validate a real venue, broker or data source.
+
 The default dataset is **synthetic**, generated locally with a fixed seed. Its opens equal the preceding close, so it does not model opening gaps. The program prints formation and test dates, fitted parameters and performance statistics; the output CSV contains daily raw prices, equity, cash, positions, signals, turnover and costs. No external packages or data downloads are needed.
 
 For real data, supply a CSV containing synchronized daily close observations in ascending ISO date order:

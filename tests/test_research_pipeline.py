@@ -1,0 +1,69 @@
+"""Exercise the dependency-free research pipeline as a user would run it."""
+import csv
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from statarb.data import synthetic
+
+
+class ResearchPipelineTests(unittest.TestCase):
+    def test_universe_pipeline_reconciles_across_reports(self):
+        bars=synthetic(130)
+        with tempfile.TemporaryDirectory() as directory:
+            def path(name): return os.path.join(directory,name)
+            long=path('long.csv'); wide=path('wide.csv'); meta=path('meta.csv'); manifest=path('manifest.json')
+            opens=path('opens.csv'); volumes=path('volumes.csv'); fees=path('fees.csv')
+            daily=path('daily.csv'); report=path('universe.json'); ledger=path('ledger.csv')
+            exposure=path('exposure.json'); liquidity=path('liquidity.json'); bootstrap=path('bootstrap.json')
+            with open(long,'w',newline='') as p,open(opens,'w',newline='') as o,open(volumes,'w',newline='') as v:
+                pw,ow,vw=csv.writer(p),csv.writer(o),csv.writer(v)
+                pw.writerow(['date','symbol','close','eligible','shortable','lot','dividend','split','volume'])
+                ow.writerow(['date','X','Y']); vw.writerow(['date','X','Y'])
+                for i,b in enumerate(bars):
+                    x=b.x/2 if i>=40 else b.x
+                    x_open=b.x_open/2 if i>=40 else b.x_open
+                    pw.writerow([b.date,'X',x,1,1,1,0,2 if i==40 else 1,100000])
+                    pw.writerow([b.date,'Y',b.y,1,1,1,0,1,100000])
+                    ow.writerow([b.date,x_open,b.y_open]); vw.writerow([b.date,100000,100000])
+            with open(fees,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['symbol','effective_date','buy_bps','sell_bps'])
+                w.writerow(['X','2019-01-01',1,2]); w.writerow(['Y','2019-01-01',3,4])
+            def run(module,*args):
+                result=subprocess.run([sys.executable,'-m',module,*args],capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,f'{module}: {result.stderr}')
+                return json.loads(result.stdout)
+            run('statarb.ingest','--csv',long,'--output',wide,'--metadata-output',meta,
+                '--manifest',manifest,'--source','synthetic','--price-basis','raw')
+            run('statarb.universe','--csv',wide,'--metadata',meta,'--opens',opens,'--fill-at','open',
+                '--symbol-fees',fees,'--screen-method','distance','--max-distance','1',
+                '--formation','80','--test-size','25','--lookback','10','--entry','1.2',
+                '--max-volume-fraction','.1','--borrow-day-count','calendar',
+                '--output',daily,'--report',report)
+            trades=run('statarb.trades','--csv',daily,'--output',ledger)
+            run('statarb.exposure','--csv',daily,'--initial-equity','1000000','--output',exposure)
+            run('statarb.liquidity','--csv',daily,'--symbol-volumes',volumes,'--output',liquidity)
+            run('statarb.bootstrap','--csv',daily,'--initial-equity','1000000',
+                '--samples','20','--block-size','5','--output',bootstrap)
+            with open(daily,newline='') as f: daily_rows=list(csv.DictReader(f))
+            with open(report) as f: details=json.load(f)
+            with open(exposure) as f: exposures=json.load(f)
+            with open(liquidity) as f: volumes_report=json.load(f)
+            with open(bootstrap) as f: boot=json.load(f)
+            self.assertEqual(len(daily_rows),50)
+            self.assertEqual(len(details['folds']),2)
+            self.assertTrue(all(f['selected'] is not None for f in details['folds']))
+            self.assertGreater(trades['summary']['closed_trades'],0)
+            self.assertAlmostEqual(trades['summary']['closed_net_pnl'],float(daily_rows[-1]['equity'])-1000000,places=6)
+            self.assertAlmostEqual(exposures['maximum_drawdown'],details['metrics']['max_drawdown'])
+            self.assertEqual(volumes_report['unassessed'],0)
+            self.assertGreater(volumes_report['order_legs'],0)
+            self.assertEqual(boot['observations'],50)
+            for row in daily_rows:
+                if row['signal_date']: self.assertLess(row['signal_date'],row['date'])
+                if row['sizing_date']: self.assertLess(row['sizing_date'],row['date'])
+
+
+if __name__=='__main__': unittest.main()
