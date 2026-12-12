@@ -11,6 +11,7 @@ from statarb.trades import trade_ledger, summarize
 from statarb.walkforward import walk_forward
 from statarb.universe import walk_forward_universe
 from unittest.mock import patch
+from dataclasses import replace
 
 class TradeLedgerTests(unittest.TestCase):
     def setUp(self):
@@ -32,6 +33,26 @@ class TradeLedgerTests(unittest.TestCase):
         self.assertAlmostEqual(trade['dividends'],sum(r['dividend'] for r in rows))
         self.assertAlmostEqual(trade['price_pnl'],trade['net_pnl']+trade['fees']+trade['borrow']-trade['dividends'])
         self.assertEqual(summarize(trades)['closed_trades'],1)
+
+    def test_cost_components_reconcile_and_legacy_missing_is_unknown(self):
+        history=[replace(b,x_volume=10000,y_volume=10000) for b in self.history]
+        bars=[replace(b,x_volume=10000,y_volume=10000) for b in self.bars]
+        costs=Costs(commission_bps=100,tax_bps=50,impact_bps_at_full_volume=100)
+        rows=backtest(bars,0,1,self.config,costs,history,liquidate=True)
+        trade=trade_ledger(rows)[0]
+        self.assertGreater(trade['impact_cost'],0)
+        for key in ('tax','execution_cost','impact_cost'):
+            self.assertAlmostEqual(trade[key],sum(row[key] for row in rows))
+            self.assertAlmostEqual(summarize([trade])['closed_'+key],trade[key])
+        self.assertAlmostEqual(trade['fees'],trade['tax']+trade['execution_cost'])
+        legacy=[dict(row) for row in rows]
+        for row in legacy: row.pop('impact_cost')
+        old_trade=trade_ledger(legacy)[0]
+        self.assertIsNone(old_trade['impact_cost'])
+        self.assertIsNone(summarize([old_trade])['closed_impact_cost'])
+        self.assertAlmostEqual(old_trade['fees'],trade['fees'])
+        damaged=[dict(row) for row in rows]; damaged[1]['impact_cost']=-1
+        with self.assertRaisesRegex(ValueError,'invalid cost component'): trade_ledger(damaged)
 
     def test_open_trade_is_marked_and_not_treated_as_closed(self):
         bars=[Bar('2020-01-06',10,13),Bar('2020-01-07',10,13),Bar('2020-01-08',10,13)]

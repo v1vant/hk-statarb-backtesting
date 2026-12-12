@@ -61,6 +61,8 @@ class ResearchPipelineTests(unittest.TestCase):
             self.assertEqual(volumes_report['unassessed'],0)
             self.assertGreater(volumes_report['order_legs'],0)
             self.assertGreater(details['metrics']['impact_cost'],0)
+            self.assertAlmostEqual(trades['summary']['closed_impact_cost'],details['metrics']['impact_cost'])
+            self.assertAlmostEqual(trades['summary']['closed_tax'],details['metrics']['tax'])
             self.assertEqual(boot['observations'],50)
             for row in daily_rows:
                 if row['signal_date']: self.assertLess(row['signal_date'],row['date'])
