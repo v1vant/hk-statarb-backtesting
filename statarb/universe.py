@@ -24,6 +24,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     and positions are closed at the selected fill on the final bar. A final tail shorter
     than three bars is explicitly reported, not tested.
     """
+    if config.max_volume_fraction is not None:
+        raise ValueError('volume entry constraint is supported only for fixed pairs')
     if (config.fill_at == 'open') != (open_observations is not None):
         raise ValueError('open fills require open observations; omit them for close fills')
     if costs.x_tax_schedule is not None or costs.y_tax_schedule is not None:

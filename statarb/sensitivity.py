@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from .bootstrap import file_hash
 from .core import Config, Costs, InsolvencyError, metrics, validate
-from .data import read_csv, synthetic
+from .data import read_csv, synthetic, require_volume
 from .fees import TaxRate, TaxSchedule, read_schedule
 from .trades import summarize, trade_ledger
 from .walkforward import walk_forward
@@ -80,6 +80,7 @@ def main():
     parser.add_argument('--fee-schedule-y',help='override common schedule for y')
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--borrow-bps',type=float,default=300.)
+    parser.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     parser.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     parser.add_argument('--fee-scales',type=float,nargs='+',default=[0.,1.,2.])
     parser.add_argument('--borrow-scales',type=float,nargs='+',default=[0.,1.,2.])
@@ -89,7 +90,8 @@ def main():
         inputs=[Path(p).resolve() for p in (args.csv,args.fee_schedule,args.fee_schedule_x,args.fee_schedule_y) if p]
         if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         bars=read_csv(args.csv) if args.csv else synthetic()
-        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,
+        if args.max_volume_fraction is not None: require_volume(bars)
+        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)

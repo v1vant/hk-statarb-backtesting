@@ -38,6 +38,8 @@ class Bar:
     y_borrow_bps: float | None = None
     x_recall: bool = False
     y_recall: bool = False
+    x_volume: float | None = None
+    y_volume: float | None = None
 
 @dataclass(frozen=True)
 class Costs:
@@ -107,6 +109,7 @@ class Config:
     signal_mode: str = "reversion"
     fill_at: str = "close"
     borrow_day_count: str = "bars"
+    max_volume_fraction: float | None = None
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -119,6 +122,8 @@ class Config:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.max_volume_fraction is not None and (isinstance(self.max_volume_fraction,bool) or not isinstance(self.max_volume_fraction,(int,float)) or not isfinite(self.max_volume_fraction) or not 0 < self.max_volume_fraction <= 1):
+            raise ValueError('max_volume_fraction must be finite and in (0, 1]')
         if self.borrow_day_count not in ('bars','calendar'):
             raise ValueError('borrow_day_count must be bars or calendar')
         if self.fill_at not in ('close','open'):
@@ -138,6 +143,7 @@ def validate(bars: Sequence[Bar]):
     if any(any(v is not None and (not isfinite(v) or v <= 0) for v in (b.x_open,b.y_open)) for b in bars): raise ValueError('open prices must be positive and finite')
     if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed,b.x_recall,b.y_recall)) for b in bars): raise ValueError('entry, shortability and recall flags must be booleans')
     if any(any(v is not None and (not isfinite(v) or v < 0) for v in (b.x_borrow_limit,b.y_borrow_limit,b.x_borrow_bps,b.y_borrow_bps)) for b in bars): raise ValueError('borrow limits and rates must be finite and nonnegative')
+    if any(any(v is not None and (not isfinite(v) or v < 0) for v in (b.x_volume,b.y_volume)) for b in bars): raise ValueError('volumes must be finite and nonnegative')
     if any(any(lot is not None and (type(lot) is not int or lot <= 0) for lot in (b.x_lot,b.y_lot)) for b in bars): raise ValueError('per-bar lots must be positive integers')
     if any(not all(isfinite(v) and v >= 0 for v in (b.x_dividend,b.y_dividend)) or not all(isfinite(v) and v > 0 for v in (b.x_split,b.y_split)) for b in bars):
         raise ValueError('dividends must be finite and nonnegative; split factors must be finite and positive')
@@ -309,6 +315,13 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 if not reject_reason and ((target_x < 0 and b.x_borrow_limit is not None and -target_x > b.x_borrow_limit) or
                                           (target_y < 0 and b.y_borrow_limit is not None and -target_y > b.y_borrow_limit)):
                     reject_reason='borrow_limit'
+                if not reject_reason and config.max_volume_fraction is not None:
+                    volume_x,volume_y=reference.x_volume,reference.y_volume
+                    if volume_x is None or volume_y is None:
+                        reject_reason='volume_unavailable'
+                    elif (abs(target_x)>config.max_volume_fraction*volume_x*b.x_split or
+                          abs(target_y)>config.max_volume_fraction*volume_y*b.y_split):
+                        reject_reason='volume_limit'
                 if reject_reason:
                     target_x,target_y=qx,qy
                     new_state=state

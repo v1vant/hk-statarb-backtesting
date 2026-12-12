@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 from .bootstrap import file_hash
 from .core import Config, Costs, InsolvencyError, backtest, fit_ols, flat_rows, metrics, validate
-from .data import read_csv, synthetic
+from .data import read_csv, synthetic, require_volume
 from .fees import read_schedule
 from .trades import trade_ledger
 
@@ -125,6 +125,7 @@ def main():
     p.add_argument('--tax-bps',type=float,default=10.85)
     p.add_argument('--slippage-bps',type=float,default=5.)
     p.add_argument('--borrow-bps',type=float,default=300.)
+    p.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     p.add_argument('--fee-schedule'); p.add_argument('--fee-schedule-x'); p.add_argument('--fee-schedule-y')
     p.add_argument('--output',default='nested-results.csv')
@@ -143,7 +144,8 @@ def main():
         bars=read_csv(args.csv,end_date=args.end_date) if args.csv else synthetic()
         if args.end_date and not args.csv:
             bars=[bar for bar in bars if bar.date<=args.end_date]
-        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,lot_x=args.lot_x,lot_y=args.lot_y)
+        if args.max_volume_fraction is not None: require_volume(bars)
+        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,lot_x=args.lot_x,lot_y=args.lot_y)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         xs=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         ys=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None

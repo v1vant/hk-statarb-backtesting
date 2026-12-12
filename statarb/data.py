@@ -52,9 +52,17 @@ def read_csv(path, end_date=None):
                             x_open=optional_price(r,'x_open'),y_open=optional_price(r,'y_open'),
                             x_borrow_limit=optional_borrow(r,'x_borrow_limit'),y_borrow_limit=optional_borrow(r,'y_borrow_limit'),
                             x_borrow_bps=optional_borrow(r,'x_borrow_bps'),y_borrow_bps=optional_borrow(r,'y_borrow_bps'),
-                            x_recall=flag(r,'x_recall',False),y_recall=flag(r,'y_recall',False)))
+                            x_recall=flag(r,'x_recall',False),y_recall=flag(r,'y_recall',False),
+                            x_volume=optional_borrow(r,'x_volume'),y_volume=optional_borrow(r,'y_volume')))
     validate(bars)
     return bars
+
+def require_volume(bars):
+    """Require a complete daily volume grid for CLI volume-constrained runs."""
+    for bar in bars:
+        if bar.x_volume is None or bar.y_volume is None:
+            raise ValueError(f'volume constraint requires x_volume and y_volume on every row; missing on {bar.date}')
+
 
 def synthetic(n=500, seed=42):
     rng=random.Random(seed); x=100.; residual=0.; out=[]; day=date(2020,1,1)
