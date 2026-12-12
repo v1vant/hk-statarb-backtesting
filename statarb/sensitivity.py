@@ -83,6 +83,7 @@ def main():
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--borrow-bps',type=float,default=300.)
     parser.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
+    parser.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
     parser.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     parser.add_argument('--fee-scales',type=float,nargs='+',default=[0.,1.,2.])
     parser.add_argument('--borrow-scales',type=float,nargs='+',default=[0.,1.,2.])
@@ -93,7 +94,7 @@ def main():
         if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         bars=read_csv(args.csv) if args.csv else synthetic()
         if args.max_volume_fraction is not None: require_volume(bars)
-        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,
+        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)

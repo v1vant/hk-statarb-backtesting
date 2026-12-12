@@ -112,6 +112,7 @@ class Config:
     max_volume_fraction: float | None = None
     signal_scale: str = "standard"
     signal_lag: int = 1
+    max_entry_imbalance: float | None = None
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -124,6 +125,8 @@ class Config:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.max_entry_imbalance is not None and (isinstance(self.max_entry_imbalance,bool) or not isinstance(self.max_entry_imbalance,(int,float)) or not isfinite(self.max_entry_imbalance) or not 0 <= self.max_entry_imbalance <= 1):
+            raise ValueError('max_entry_imbalance must be finite and in [0, 1]')
         if self.max_volume_fraction is not None and (isinstance(self.max_volume_fraction,bool) or not isinstance(self.max_volume_fraction,(int,float)) or not isfinite(self.max_volume_fraction) or not 0 < self.max_volume_fraction <= 1):
             raise ValueError('max_volume_fraction must be finite and in (0, 1]')
         if self.borrow_day_count not in ('bars','calendar'):
@@ -171,7 +174,7 @@ def adjusted_prices(bars):
 def flat_rows(dates, cash):
     """Daily all-cash rows, used when a fold has no selected strategy or pair."""
     return [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None,
-             'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None,
+             'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None, 'entry_imbalance':None,
              'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0, 'state':0, 'z':None, 'signal_date':'',
              'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0,
              'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0,
@@ -297,6 +300,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         turnover=fee=buy_notional=sell_notional=tax=tax_x=tax_y=execution_cost=0.0
         sizing_date=''
         sizing_x=sizing_y=None
+        entry_imbalance=None
         if new_state != state:
             # Both execution modes size entries using only the previous close.
             # Split factors are assumed known before submission.
@@ -328,6 +332,15 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                     target_y=trunc(target_y/lot_y)*lot_y
                 if not reject_reason and ((lot_x is not None and target_x == 0) or (lot_y is not None and target_y == 0)):
                     reject_reason='below_board_lot'
+                if not reject_reason and config.max_entry_imbalance is not None:
+                    nx,ny=target_x*size_x,target_y*size_y
+                    gross_reference=abs(nx)+abs(ny)
+                    if not all(isfinite(v) for v in (nx,ny,gross_reference)) or gross_reference<=0:
+                        raise ValueError(f'invalid entry notional on {b.date}')
+                    entry_imbalance=abs(nx+ny)/gross_reference
+                    # A relative tolerance prevents rounding noise rejecting exact hedges.
+                    if entry_imbalance > config.max_entry_imbalance+1e-12:
+                        reject_reason='entry_imbalance'
                 if not reject_reason and ((target_x < 0 and b.x_recall) or (target_y < 0 and b.y_recall)):
                     reject_reason='borrow_recall_pending'
                 if not reject_reason and ((target_x < 0 and b.x_borrow_limit is not None and -target_x > b.x_borrow_limit) or
@@ -368,7 +381,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         equity=cash+qx*b.x+qy*b.y
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
         if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'entry_imbalance':entry_imbalance,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
