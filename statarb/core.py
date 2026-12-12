@@ -18,6 +18,10 @@ class Bar:
     y_dividend: float = 0.0
     x_split: float = 1.0
     y_split: float = 1.0
+    x_entry_allowed: bool = True
+    y_entry_allowed: bool = True
+    x_lot: int | None = None
+    y_lot: int | None = None
 
 @dataclass(frozen=True)
 class Costs:
@@ -71,7 +75,8 @@ class Config:
 def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
     if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
-    if any(type(b.x_shortable) is not bool or type(b.y_shortable) is not bool for b in bars): raise ValueError('shortability flags must be booleans')
+    if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed)) for b in bars): raise ValueError('entry and shortability flags must be booleans')
+    if any(any(lot is not None and (type(lot) is not int or lot <= 0) for lot in (b.x_lot,b.y_lot)) for b in bars): raise ValueError('per-bar lots must be positive integers')
     if any(not all(isfinite(v) and v >= 0 for v in (b.x_dividend,b.y_dividend)) or not all(isfinite(v) and v > 0 for v in (b.x_split,b.y_split)) for b in bars):
         raise ValueError('dividends must be finite and nonnegative; split factors must be finite and positive')
     try:
@@ -165,13 +170,17 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 target_y = new_state*size*factor_y
                 target_x = -new_state*beta*size*factor_x
             if new_state:
-                if (target_x < 0 and not b.x_shortable) or (target_y < 0 and not b.y_shortable):
+                if not b.x_entry_allowed or not b.y_entry_allowed:
+                    reject_reason='entry_ineligible'
+                elif (target_x < 0 and not b.x_shortable) or (target_y < 0 and not b.y_shortable):
                     reject_reason='short_unavailable'
-                if config.lot_x is not None:
-                    target_x=trunc(target_x/config.lot_x)*config.lot_x
-                if config.lot_y is not None:
-                    target_y=trunc(target_y/config.lot_y)*config.lot_y
-                if not reject_reason and ((config.lot_x is not None and target_x == 0) or (config.lot_y is not None and target_y == 0)):
+                lot_x = b.x_lot if b.x_lot is not None else config.lot_x
+                lot_y = b.y_lot if b.y_lot is not None else config.lot_y
+                if lot_x is not None:
+                    target_x=trunc(target_x/lot_x)*lot_x
+                if lot_y is not None:
+                    target_y=trunc(target_y/lot_y)*lot_y
+                if not reject_reason and ((lot_x is not None and target_x == 0) or (lot_y is not None and target_y == 0)):
                     reject_reason='below_board_lot'
                 if reject_reason:
                     target_x,target_y=qx,qy

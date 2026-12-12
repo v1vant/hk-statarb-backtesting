@@ -22,13 +22,13 @@ Consult the original sources and broker documentation for the relevant period; r
 
 ## What is and is not implemented
 
-Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata. All examples are synthetic. See the README for exact timing and liquidation assumptions.
 
 Priority extensions:
 
 - Point-in-time data adapters and quality reports, with explicit calendars and corporate-action conventions; support richer point-in-time signal data separately from raw execution prices; expand action handling to payment dates, rights, withholding, spin-offs and delistings.
 - Per-instrument fees and statutory rounding; board lots, borrow availability and recalls, short-sale eligibility, trading halts and cash/margin constraints.
-- Point-in-time universe membership, per-symbol availability and lot metadata inside each fold, nested parameter selection and a locked final holdout.
+- Sparse point-in-time universe histories, delistings, per-symbol fee schedules and borrow recalls; nested parameter selection and a locked final holdout.
 - More robust cointegration diagnostics and multiple-testing controls under dependent tests; bootstrap uncertainty intervals, structural-break checks, capacity and execution sensitivity.
 - Additional strategies and benchmarks, configuration files, reproducible experiment metadata, trade-level reporting and audit trails.
 

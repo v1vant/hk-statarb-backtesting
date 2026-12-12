@@ -1,0 +1,54 @@
+"""Explicit per-day, per-symbol research metadata; no implicit forward filling."""
+from dataclasses import dataclass
+import csv
+from math import isfinite
+
+
+@dataclass(frozen=True)
+class SymbolDay:
+    eligible: bool
+    shortable: bool
+    lot: int
+    dividend: float
+    split: float
+
+    def __post_init__(self):
+        if type(self.eligible) is not bool or type(self.shortable) is not bool:
+            raise ValueError('eligible and shortable must be booleans')
+        if type(self.lot) is not int or self.lot <= 0:
+            raise ValueError('lot must be a positive integer')
+        if not isfinite(self.dividend) or self.dividend < 0 or not isfinite(self.split) or self.split <= 0:
+            raise ValueError('dividend must be nonnegative and split positive, both finite')
+
+
+def read_metadata(path, names, observations):
+    """Require exactly one complete metadata record for each date and symbol."""
+    valid_dates={day for day,_ in observations}
+    valid_names=set(names)
+    records={}
+    with open(path,newline='',encoding='utf-8-sig') as f:
+        reader=csv.DictReader(f)
+        required={'date','symbol','eligible','shortable','lot','dividend','split'}
+        if not required.issubset(reader.fieldnames or []) or len(set(reader.fieldnames or [])) != len(reader.fieldnames or []):
+            raise ValueError('metadata requires unique date,symbol,eligible,shortable,lot,dividend,split columns')
+        for row in reader:
+            day,symbol=row['date'],row['symbol']
+            if day not in valid_dates or symbol not in valid_names:
+                raise ValueError(f'unknown metadata date or symbol: {day}, {symbol}')
+            key=(day,symbol)
+            if key in records: raise ValueError(f'duplicate metadata: {day}, {symbol}')
+            def flag(name):
+                value=(row[name] or '').strip().lower()
+                if value not in ('true','false','1','0'):
+                    raise ValueError(f'invalid {name} for {day}, {symbol}')
+                return value in ('true','1')
+            try:
+                records[key]=SymbolDay(flag('eligible'),flag('shortable'),int(row['lot']),float(row['dividend']),float(row['split']))
+            except (TypeError,ValueError) as exc:
+                raise ValueError(f'invalid metadata for {day}, {symbol}: {exc}') from exc
+    if len(records) != len(valid_dates)*len(valid_names):
+        for day,_ in observations:
+            for name in names:
+                if (day,name) not in records:
+                    raise ValueError(f'missing metadata for {day}, {name}')
+    return records

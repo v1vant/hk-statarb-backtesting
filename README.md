@@ -62,13 +62,37 @@ python -m statarb.universe --csv /tmp/universe.csv --formation 200 --test-size 6
   --max-q 0.05 --output /tmp/universe-results.csv --report /tmp/universe-report.json
 ```
 
-Each fold screens only the preceding formation window, selects the lowest BH-adjusted p-value at or below `--max-q` among successful tests with a positive hedge ratio, and stays in cash if no pair qualifies. Candidates tied on adjusted p-value keep column order. The same input column ordering determines test direction. Each fold starts flat and closes at its final close; net capital carries forward. CSV rows identify the selected pair; the JSON report contains every candidate, fit, dates, parameters, costs and a SHA-256 hash of the source CSV. Reserve a separate final holdout and make all choices about the universe, screening, thresholds and parameters before examining it. The current wide CSV assumes a fixed, complete universe and does not automatically address survivorship bias or point-in-time membership.
+Each fold screens only the preceding formation window, selects the lowest BH-adjusted p-value at or below `--max-q` among successful tests with a positive hedge ratio, and stays in cash if no pair qualifies. Candidates tied on adjusted p-value keep column order. The same input column ordering determines test direction. Each fold starts flat and closes at its final close; net capital carries forward. CSV rows identify the selected pair; the JSON report contains every candidate, fit, dates, parameters, costs and a SHA-256 hash of the source CSV. Reserve a separate final holdout and make all choices about the universe, screening, thresholds and parameters before examining it. The wide price CSV still requires a fixed set of symbols and a complete positive price grid; optional metadata can restrict membership, but cannot reconstruct missing delisted-security prices or eliminate survivorship bias.
 
 ### Optional execution constraints
 
 For a preselected pair, `--lot-x 100 --lot-y 500` rounds each entry toward zero to whole board lots. If either constrained leg rounds to zero, the entire entry is rejected. Optional `x_shortable` and `y_shortable` CSV columns accept `true`/`false` or `1`/`0`; missing columns default to true. A false flag prevents a new entry that would short that leg; closing an existing position is still permitted. The output records `short_unavailable` or `below_board_lot` in `reject_reason` when an entry is rejected. Flags must be available before the simulated fill; they model user-supplied availability, not proof of a locate. Existing positions are not recalled if a flag changes.
 
-The universe workflow accepts `--lot-x` and `--lot-y`, but these are constant for the selected x and y legs across *all* symbols and folds, so they are suitable only when those assumptions are valid for the entire universe. Its wide CSV currently has no per-symbol short-availability fields and assumes both legs shortable. Neither workflow models odd-lot execution, partial fills, actual locate quantities, tick-rule compliance or forced recalls. Board-lot rounding changes hedge balance.
+Without a metadata file, the universe workflow assumes both legs are shortable and `--lot-x` and `--lot-y` apply to the selected x and y legs across *all* symbols and folds. With a metadata file, its per-symbol, per-date lots and shortability override those leg-wide assumptions. Neither workflow models odd-lot execution, partial fills, actual locate quantities, tick-rule compliance or forced recalls. Board-lot rounding changes hedge balance.
+
+### Dated universe metadata
+
+The optional `--metadata` file adds one row for **every** date and symbol in the wide price CSV. All seven columns are required; no metadata values are forward-filled:
+
+```csv
+date,symbol,eligible,shortable,lot,dividend,split
+2024-01-02,0005.HK,1,1,400,0,1
+2024-01-02,0011.HK,1,0,100,0,1
+```
+
+`eligible` and `shortable` accept `1`, `0`, `true`, or `false`; `lot` is a positive integer; `dividend` is nonnegative per post-split share; `split` is positive new shares per old share. The same action conventions described below apply. Files must contain complete, unique date/symbol rows and prices remain raw. Values must be available point-in-time for the simulated decision or fill. Missing, duplicate, unknown, or invalid metadata cause an error instead of being filled silently.
+
+For each fold, only symbols marked eligible on **every** day of that formation window enter the screen. The screener uses forward split-adjusted prices; selected pair accounting uses raw prices and supplied actions. On a test day, an ineligible leg blocks new entries and produces `entry_ineligible`; a non-shortable leg blocks an entry that would short it. An existing position is not automatically closed when either flag changes, and the simulation assumes it can be exited. Metadata lot sizes override `--lot-x`/`--lot-y`. No dividends or membership flags are inferred from prices. A complete grid and conservative eligibility filter cannot represent missing prices or a security that delists during a test; they do not solve survivorship bias, halts, forced buy-ins or actual borrow locates.
+
+To try the workflow with **synthetic** metadata:
+
+```bash
+python -m examples.make_synthetic_universe --output /tmp/universe.csv --metadata-output /tmp/metadata.csv
+python -m statarb.universe --csv /tmp/universe.csv --metadata /tmp/metadata.csv \
+  --formation 200 --test-size 63 --output /tmp/results.csv --report /tmp/report.json
+```
+
+The report records the eligible names and all tested pairs per fold, plus a SHA-256 hash of the metadata. The synthetic metadata assume every symbol is eligible and shortable, with single-share lots and no corporate actions; they are not Hong Kong reference data.
 
 ### Dividends and splits for a preselected pair
 
@@ -82,7 +106,7 @@ date,x,y,x_dividend,y_dividend,x_split,y_split
 
 A split factor is new shares per old share (2 for a 2-for-1 split). At the start of the ex-date bar, after prior-close borrow is charged, holdings are multiplied by that day's split factors. Cash dividends per **post-split share** are then credited for long shares and debited for short shares held from the previous close; new positions opened at the ex-date close receive no entitlement. Cash is recognized on ex-date, not payment date. Execution uses raw prices; OLS and signals use a causal forward split-adjusted price series, and spread hedge quantities are scaled for the adjustment. Signals are not dividend-adjusted, and a dividend can therefore move the signal. Output includes daily net `dividend` and split factors, and metrics include total net dividends.
 
-This is a simplified accounting model: it does not model withholding tax, payment-date cash timing, fractional-share cash-in-lieu, stock dividends, rights issues, special distributions, spin-offs, delistings, or vendor corrections. The universe workflow accepts price-only data and does not apply these action fields. Ensure action data are complete and point-in-time; neither adjusted prices nor missing events can be detected automatically.
+This is a simplified accounting model: it does not model withholding tax, payment-date cash timing, fractional-share cash-in-lieu, stock dividends, rights issues, special distributions, spin-offs, delistings, or vendor corrections. For the universe workflow, supply action fields through the separate per-symbol metadata file described below. Ensure action data are complete and point-in-time; neither adjusted prices nor missing events can be detected automatically.
 
 For a practical process, source links, data requirements, and the outstanding development roadmap, see [the research guide](docs/RESEARCH.md).
 
