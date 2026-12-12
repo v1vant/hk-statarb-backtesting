@@ -28,6 +28,27 @@ python3 -m statarb --csv prices.csv --formation 252 --strategy ratio --tax-bps 0
 
 Use a consistent currency and synchronized trading calendar for both legs. Use raw executable closes when supplying corporate actions; do not also provide adjusted closes or the actions will be double-counted. Don't forward-fill suspensions or use future-adjusted data without understanding the implications. No real Hong Kong market data is bundled. Parameters can be inspected with `python3 -m statarb --help`.
 
+## Importing long-form prices
+
+`statarb.ingest` converts a vendor-neutral long CSV into the wide format used by the universe runner. Supply one row per date and symbol with `date,symbol,close`; keep identifiers as text so Hong Kong leading zeroes are preserved. The importer sorts dates and symbols, rejects duplicate keys and invalid prices, and does not fill gaps. Symbol sort order determines the direction of the later Engle–Granger test, so record it as part of the research design.
+
+```csv
+date,symbol,close
+2024-01-02,0005.HK,100
+2024-01-02,0011.HK,90
+```
+
+```bash
+python3 -m statarb.ingest --csv vendor-long.csv --output /tmp/wide.csv \
+  --source 'provider and dataset name' --price-basis raw --manifest /tmp/source.json
+```
+
+The source name and price basis are user declarations, not verified facts. The JSON manifest records the declaration, input SHA-256 hash, dates, symbol ordering and missing-cell count. Use `--allow-missing` to preserve blanks, and also pass it to `statarb.universe`; absent date/symbol rows become blanks, never forward-filled prices. The dates are the union present in the source; days missing for *every* symbol are invisible, so check the exchange calendar separately.
+
+To export the universe metadata file too, the same long input must contain explicit `eligible,shortable,lot,dividend,split` values on every date/symbol row, including rows with blank closes. Add `--metadata-output /tmp/metadata.csv` and declare `--price-basis raw`. Missing metadata are rejected; the importer does not infer borrow availability, board lots, corporate actions or membership. Vendor-adjusted prices cannot be combined with exported action metadata through this command because that risks double counting. The declaration cannot detect mislabeled data, and the importer does not verify currency, revisions, licensing or corporate-action completeness.
+
+Yahoo Finance labels its historical “Close” as [split-adjusted](https://finance.yahoo.com/quote/0005.HK/history/). Such data should be declared `vendor-adjusted`, not raw; they are useful for exploratory signal checks but cannot by themselves reproduce historical executable prices and action cash flows. Use a suitable licensed source of raw, point-in-time data for serious execution research. [HKEX historical data services](https://www.hkex.com.hk/Global/Exchange/FAQ/Market-Data/Getting-Market-Data/Historical-Data?sc_lang=en) are one possible source; product terms and coverage should be checked.
+
 ## Strategies and timing
 
 - `spread`: ordinary least squares fits `y = alpha + beta*x` on the formation sample, then trades the fixed-share spread `y - alpha - beta*x` using rolling z-score entry and exit thresholds.
