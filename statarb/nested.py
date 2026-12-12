@@ -14,7 +14,7 @@ from .fees import read_schedule
 from .trades import trade_ledger
 
 REQUIRED={'id','strategy','signal_mode','lookback','entry','exit'}
-OPTIONAL={'stop_z','max_holding_bars','cooldown_bars','signal_scale','signal_lag','max_entry_imbalance'}
+OPTIONAL={'stop_z','max_holding_bars','cooldown_bars','signal_scale','signal_lag','max_entry_imbalance','max_trade_loss'}
 
 
 def prepare_candidates(specs, base):
@@ -129,6 +129,7 @@ def main():
     p.add_argument('--borrow-bps',type=float,default=300.)
     p.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     p.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
+    p.add_argument('--max-trade-loss',type=float,help='default prior-close loss stop; candidates may override')
     p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     p.add_argument('--fee-schedule'); p.add_argument('--fee-schedule-x'); p.add_argument('--fee-schedule-y')
     p.add_argument('--output',default='nested-results.csv')
@@ -148,7 +149,7 @@ def main():
         if args.end_date and not args.csv:
             bars=[bar for bar in bars if bar.date<=args.end_date]
         if args.max_volume_fraction is not None: require_volume(bars)
-        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,signal_scale=args.signal_scale,signal_lag=args.signal_lag,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,lot_x=args.lot_x,lot_y=args.lot_y)
+        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,signal_scale=args.signal_scale,signal_lag=args.signal_lag,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,max_trade_loss=args.max_trade_loss,lot_x=args.lot_x,lot_y=args.lot_y)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         xs=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         ys=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None

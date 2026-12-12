@@ -192,6 +192,7 @@ def main():
     parser.add_argument('--entry',type=float,default=2.)
     parser.add_argument('--exit',type=float,default=.5)
     parser.add_argument('--stop-z',type=float,help='adverse prior-close z-score stop')
+    parser.add_argument('--max-trade-loss',type=float,help='exit after prior-close loss exceeds this fraction of entry equity')
     parser.add_argument('--max-holding-bars',type=int,help='maximum fill-to-fill holding intervals')
     parser.add_argument('--cooldown-bars',type=int,default=0,help='full bars after exit with no new entries')
     parser.add_argument('--commission-bps',type=float,default=3.)
@@ -227,7 +228,7 @@ def main():
         with open(args.csv,'rb') as source:
             for chunk in iter(lambda: source.read(1024*1024),b''):
                 digest.update(chunk)
-        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance)
+        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None

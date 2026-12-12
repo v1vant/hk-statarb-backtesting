@@ -113,6 +113,7 @@ class Config:
     signal_scale: str = "standard"
     signal_lag: int = 1
     max_entry_imbalance: float | None = None
+    max_trade_loss: float | None = None
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -125,6 +126,8 @@ class Config:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.max_trade_loss is not None and (isinstance(self.max_trade_loss,bool) or not isinstance(self.max_trade_loss,(int,float)) or not isfinite(self.max_trade_loss) or not 0 < self.max_trade_loss < 1):
+            raise ValueError('max_trade_loss must be finite and in (0, 1)')
         if self.max_entry_imbalance is not None and (isinstance(self.max_entry_imbalance,bool) or not isinstance(self.max_entry_imbalance,(int,float)) or not isfinite(self.max_entry_imbalance) or not 0 <= self.max_entry_imbalance <= 1):
             raise ValueError('max_entry_imbalance must be finite and in [0, 1]')
         if self.max_volume_fraction is not None and (isinstance(self.max_volume_fraction,bool) or not isinstance(self.max_volume_fraction,(int,float)) or not isfinite(self.max_volume_fraction) or not 0 < self.max_volume_fraction <= 1):
@@ -175,7 +178,7 @@ def flat_rows(dates, cash):
     """Daily all-cash rows, used when a fold has no selected strategy or pair."""
     return [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None,
              'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None, 'entry_imbalance':None,
-             'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0, 'state':0, 'z':None, 'signal_date':'',
+             'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0, 'state':0, 'z':None, 'signal_date':'', 'prior_trade_return':None,
              'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0,
              'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0,
              'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0,
@@ -219,6 +222,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     rows=[]
     previous=None
     entered_at=None
+    entry_equity=None
     cooldown_remaining=0
     signal_queue=[]
     for index, b in enumerate(bars):
@@ -266,6 +270,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         new_state=state
         exit_reason=''
         reject_reason=''
+        prior_trade_return=(rows[-1]['equity']/entry_equity-1) if state and config.max_trade_loss is not None else None
         if state == 0:
             if z is not None:
                 direction=1 if config.signal_mode == 'momentum' else -1
@@ -275,6 +280,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 new_state=0
                 reject_reason='cooldown'
         else:
+            loss_stop = prior_trade_return is not None and prior_trade_return <= -config.max_trade_loss
             adverse_stop = (z is not None and config.stop_z is not None and
                             ((state == 1 and z <= -config.stop_z) or
                              (state == -1 and z >= config.stop_z)))
@@ -289,9 +295,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                                ((state == 1 and z <= config.exit) or
                                 (state == -1 and z >= -config.exit)))
             recalled = (qx < 0 and b.x_recall) or (qy < 0 and b.y_recall)
-            if recalled or adverse_stop or timed_exit or signal_exit:
+            if recalled or loss_stop or adverse_stop or timed_exit or signal_exit:
                 new_state=0
-                exit_reason = 'borrow_recall' if recalled else 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
+                exit_reason = 'borrow_recall' if recalled else 'trade_loss_stop' if loss_stop else 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
         # Scheduled final-bar liquidation uses the chosen fill and suppresses entry.
         if liquidate and index == len(bars)-1:
             new_state=0
@@ -372,16 +378,18 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             if equity_after_fill <= 0: raise InsolvencyError(b.date, 'after_fill', equity_after_fill)
         if old_state == 0 and state != 0:
             entered_at=index
+            entry_equity=equity_before_trade
             cooldown_remaining=0
         elif old_state != 0 and state == 0:
             entered_at=None
+            entry_equity=None
             cooldown_remaining=config.cooldown_bars
         elif old_state == 0 and state == 0 and cooldown_remaining:
             cooldown_remaining -= 1
         equity=cash+qx*b.x+qy*b.y
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
         if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'entry_imbalance':entry_imbalance,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'entry_imbalance':entry_imbalance,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'prior_trade_return':prior_trade_return,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows

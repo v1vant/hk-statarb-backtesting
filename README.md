@@ -137,7 +137,7 @@ These example opens equal the previous close and contain no realistic gaps. Comp
 
 ### Optional risk controls
 
-Both pair and universe commands accept `--stop-z`, `--max-holding-bars` and `--cooldown-bars`. They default to disabled, disabled and zero, respectively:
+Pair, universe, nested and sensitivity commands accept `--stop-z`, `--max-trade-loss`, `--max-holding-bars` and `--cooldown-bars`. They default to disabled, disabled, disabled and zero, respectively:
 
 ```bash
 python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 3 --output /tmp/risk-example.csv
@@ -145,7 +145,9 @@ python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 
 
 `stop-z` must exceed the entry threshold. It closes a long spread when the prior-close z-score is at or below `-stop-z`, or a short spread when it is at or above `stop-z`. Like the ordinary signal, the stop executes at the next selected fill (open or close); it is not an intraday stop, price limit or guaranteed maximum loss. `max-holding-bars` is the maximum number of fill-to-fill bar intervals held: with a limit of one, an entry at one bar’s selected fill closes at the next bar’s selected fill, even if the z-score cannot be computed. `cooldown-bars` blocks new entries for that many full bars immediately after any exit; its countdown advances even when no entry signal appears. Signals blocked by cooldown are recorded in `reject_reason`.
 
-`exit_reason` records `signal`, `z_stop`, `max_holding`, `borrow_recall` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, followed by a supplied borrow recall, the z-stop, holding limit and signal exit. For momentum, an adverse gap may trigger both the z-stop and the normal exit; the z-stop takes priority. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
+`--max-trade-loss 0.05` requests an exit when the previous close's marked equity has fallen at least 5% below equity immediately before that trade's entry costs. This fraction uses the entire account's entry equity as denominator, not the position's gross notional. It includes entry costs, accumulated borrow, distributions and marked price P&L; the daily `prior_trade_return` field records the value checked while the stop is enabled. The decision uses the previous close and is independent of `--signal-lag`, then executes at the current bar's selected fill. Price gaps, fees, short exposure or insolvency may produce a larger loss. This is not an intraday stop order or a guaranteed loss limit.
+
+`exit_reason` records `signal`, `z_stop`, `trade_loss_stop`, `max_holding`, `borrow_recall` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, followed by a supplied borrow recall, the trade-loss stop, the z-stop, holding limit and signal exit. For momentum, an adverse gap may trigger both the z-stop and the normal exit; the z-stop takes priority. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, guaranteed loss limits, margin calls or exchange halts.
 
 ### Cost-sensitivity grid
 
