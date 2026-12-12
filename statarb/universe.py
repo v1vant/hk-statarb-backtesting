@@ -168,6 +168,7 @@ def main():
     parser.add_argument('--opens',help='wide open-price CSV with the same dates and symbol columns')
     parser.add_argument('--metadata',help='complete per-date, per-symbol metadata CSV')
     parser.add_argument('--allow-missing',action='store_true',help='allow blank prices; selected-pair test gaps abort the run')
+    parser.add_argument('--end-date',help='inclusive ISO evaluation cutoff; later price and metadata values ignored')
     parser.add_argument('--formation',type=int,default=200)
     parser.add_argument('--test-size',type=int,default=63)
     parser.add_argument('--max-q',type=float,default=.05,help='maximum adjusted p-value')
@@ -200,14 +201,14 @@ def main():
         paths=[Path(path).resolve() for path in (*inputs,args.output,args.report)]
         if len(set(paths)) != len(paths):
             raise ValueError('input, output, and report paths must be different')
-        names, data=read_universe(args.csv,allow_missing=args.allow_missing)
+        names, data=read_universe(args.csv,end=args.end_date,allow_missing=args.allow_missing)
         if (args.fill_at=='open') != (args.opens is not None):
             raise ValueError('--fill-at open and --opens must be supplied together')
         open_data=None
         if args.opens:
-            open_names,open_data=read_universe(args.opens,allow_missing=True)
+            open_names,open_data=read_universe(args.opens,end=args.end_date,allow_missing=True)
             if open_names!=names: raise ValueError('open and close symbol columns must match in order')
-        metadata=read_metadata(args.metadata,names,data) if args.metadata else None
+        metadata=read_metadata(args.metadata,names,data,end_date=args.end_date) if args.metadata else None
         digest=hashlib.sha256()
         with open(args.csv,'rb') as source:
             for chunk in iter(lambda: source.read(1024*1024),b''):
@@ -230,6 +231,7 @@ def main():
                 'symbol_fee_schedules':{name:asdict(symbol_fees[name]) for name in names} if symbol_fees is not None else None,
                 'config':asdict(config),'costs':asdict(costs),
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
+                'end_date':args.end_date,'input_start':data[0][0],'input_end':data[-1][0],
                 'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,'fdr_method':args.fdr_method,
                 'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}

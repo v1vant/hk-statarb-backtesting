@@ -36,7 +36,7 @@ def read_universe(path, end=None, allow_missing=False):
     if end is not None:
         try:
             if date.fromisoformat(end).isoformat() != end: raise ValueError
-        except ValueError:
+        except (TypeError, ValueError):
             raise ValueError('end must be ISO YYYY-MM-DD') from None
     with open(path, newline='', encoding='utf-8-sig') as stream:
         reader = csv.DictReader(stream)
@@ -45,7 +45,6 @@ def read_universe(path, end=None, allow_missing=False):
             raise ValueError('CSV needs date first and at least two uniquely named price columns')
         names, rows, last = columns[1:], [], ''
         for row in reader:
-            if None in row: raise ValueError('extra values in price CSV row')
             day = row['date']
             try:
                 if date.fromisoformat(day).isoformat() != day: raise ValueError
@@ -54,6 +53,7 @@ def read_universe(path, end=None, allow_missing=False):
             if day <= last: raise ValueError('dates must be strictly increasing')
             last = day
             if end is not None and day > end: break
+            if None in row: raise ValueError('extra values in price CSV row')
             values=[]
             for name in names:
                 raw=row[name]

@@ -1,6 +1,7 @@
 """Explicit per-day, per-symbol research metadata; no implicit forward filling."""
 from dataclasses import dataclass
 import csv
+from datetime import date
 from math import isfinite
 
 
@@ -28,8 +29,12 @@ class SymbolDay:
             raise ValueError('recall must be a boolean or None')
 
 
-def read_metadata(path, names, observations):
-    """Require exactly one complete metadata record for each date and symbol."""
+def read_metadata(path, names, observations, end_date=None):
+    """Require complete records through an optional inclusive cutoff."""
+    if end_date is not None:
+        try:
+            if date.fromisoformat(end_date).isoformat()!=end_date: raise ValueError
+        except (TypeError,ValueError): raise ValueError('end_date must be ISO YYYY-MM-DD') from None
     valid_dates={day for day,_ in observations}
     valid_names=set(names)
     records={}
@@ -40,6 +45,11 @@ def read_metadata(path, names, observations):
             raise ValueError('metadata requires unique date,symbol,eligible,shortable,lot,dividend,split columns')
         for row in reader:
             day,symbol=row['date'],row['symbol']
+            if end_date is not None:
+                try:
+                    if date.fromisoformat(day).isoformat()!=day: raise ValueError
+                except (TypeError,ValueError): raise ValueError('metadata dates must be ISO YYYY-MM-DD') from None
+                if day>end_date: continue
             if day not in valid_dates or symbol not in valid_names:
                 raise ValueError(f'unknown metadata date or symbol: {day}, {symbol}')
             key=(day,symbol)
