@@ -13,7 +13,7 @@ from .fees import read_schedule
 from .metadata import SymbolDay, read_metadata
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
@@ -31,12 +31,21 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     if len(observations) - formation < 3:
         raise ValueError('not enough observations after formation')
     costs.tax_rates(observations[formation][0])
-    # Validate direct callers too. A common date grid with no silent filling is required.
+    # Validate direct callers too. Missing values are explicit, never filled.
     if any(len(values) != len(names) for _, values in observations):
         raise ValueError('every observation must have one price per name')
     from .core import validate
-    for ix in range(len(names)):
-        validate([Bar(day, values[ix], values[ix]) for day, values in observations])
+    validate([Bar(day,1.0,1.0) for day,_ in observations])
+    for day,values in observations:
+        for name,value in zip(names,values):
+            if value is None and allow_missing:
+                continue
+            try:
+                valid=value is not None and math.isfinite(value) and value > 0
+            except TypeError:
+                valid=False
+            if not valid:
+                raise ValueError(f'missing or invalid price for {name} on {day}')
     if metadata is not None:
         expected={(day,name) for day,_ in observations for name in names}
         if set(metadata) != expected or any(not isinstance(item,SymbolDay) for item in metadata.values()):
@@ -45,9 +54,16 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     while len(observations) - start >= 3:
         end = min(start + test_size, len(observations))
         train, test = observations[start-formation:start], observations[start:end]
-        # Membership uses only information observed within the formation window.
-        included = [name for name in names if metadata is None or
-                    all(metadata[(day,name)].eligible for day,_ in train)]
+        # Missingness and membership are assessed only on the formation window.
+        included=[]
+        excluded={}
+        for ix,name in enumerate(names):
+            reasons=[]
+            if any(values[ix] is None for _,values in train): reasons.append('missing_formation_price')
+            if metadata is not None and any(not metadata[(day,name)].eligible for day,_ in train):
+                reasons.append('ineligible_in_formation')
+            if reasons: excluded[name]=reasons
+            else: included.append(name)
         if len(included) >= 2:
             indices=[names.index(name) for name in included]
             factors=[1.0]*len(indices)
@@ -64,6 +80,12 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         fold_id = len(folds) + 1
         if selected:
             ix, iy = names.index(selected['x']), names.index(selected['y'])
+            # Do not substitute another pair using knowledge of missing future prices.
+            # Abort instead of inventing a mark, fill, or liquidation.
+            for day,values in test:
+                for index in (ix,iy):
+                    if values[index] is None:
+                        raise ValueError(f'missing test price for selected {names[index]} on {day}; cannot value or execute fold {fold_id}')
             def pair(source):
                 result=[]
                 for day,values in source:
@@ -88,7 +110,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                      'y':selected['y'] if selected else ''} for row in result)
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],
                       'test_start':test[0][0], 'test_end':test[-1][0],
-                      'eligible_symbols':included, 'selected':selected, 'candidates':candidates,
+                      'eligible_symbols':included, 'excluded_symbols':excluded, 'selected':selected, 'candidates':candidates,
                       'metrics':metrics(result,cash,config.periods_per_year)})
         cash=result[-1]['equity']
         start=end
@@ -99,6 +121,7 @@ def main():
     parser=argparse.ArgumentParser(description='Formation-only screening and walk-forward pairs backtest')
     parser.add_argument('--csv',required=True,help='wide CSV: date followed by synchronized prices')
     parser.add_argument('--metadata',help='complete per-date, per-symbol metadata CSV')
+    parser.add_argument('--allow-missing',action='store_true',help='allow blank prices; selected-pair test gaps abort the run')
     parser.add_argument('--formation',type=int,default=200)
     parser.add_argument('--test-size',type=int,default=63)
     parser.add_argument('--max-q',type=float,default=.05,help='maximum BH-adjusted p-value')
@@ -121,7 +144,7 @@ def main():
         paths=[Path(path).resolve() for path in (*inputs,args.output,args.report)]
         if len(set(paths)) != len(paths):
             raise ValueError('input, output, and report paths must be different')
-        names, data=read_universe(args.csv)
+        names, data=read_universe(args.csv,allow_missing=args.allow_missing)
         metadata=read_metadata(args.metadata,names,data) if args.metadata else None
         digest=hashlib.sha256()
         with open(args.csv,'rb') as source:
@@ -130,7 +153,7 @@ def main():
         config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
-        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata)
+        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing)
         metadata_digest=None
         if args.metadata:
             with open(args.metadata,'rb') as source:
@@ -138,7 +161,7 @@ def main():
         report={'input_path':str(paths[0]),'input_sha256':digest.hexdigest(),
                 'metadata_path':str(Path(args.metadata).resolve()) if args.metadata else None,'metadata_sha256':metadata_digest,
                 'config':asdict(config),'costs':asdict(costs),
-                'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,
+                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,
                 'strategy':args.strategy,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as file:

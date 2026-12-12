@@ -24,8 +24,8 @@ def adjust_bh(pvalues):
     return adjusted
 
 
-def read_universe(path, end=None):
-    """Read a complete synchronized universe, optionally through an inclusive date."""
+def read_universe(path, end=None, allow_missing=False):
+    """Read a synchronized universe; optionally retain blank prices as None."""
     if end is not None:
         try:
             if date.fromisoformat(end).isoformat() != end: raise ValueError
@@ -46,9 +46,16 @@ def read_universe(path, end=None):
             if day <= last: raise ValueError('dates must be strictly increasing')
             last = day
             if end is not None and day > end: break
-            try: values = [float(row[name]) for name in names]
-            except (ValueError, TypeError): raise ValueError(f'missing or invalid price on {day}') from None
-            if any(not math.isfinite(v) or v <= 0 for v in values):
+            values=[]
+            for name in names:
+                raw=row[name]
+                if allow_missing and raw is not None and not raw.strip():
+                    values.append(None)
+                    continue
+                try: value=float(raw)
+                except (ValueError, TypeError): raise ValueError(f'missing or invalid price for {name} on {day}') from None
+                values.append(value)
+            if any(v is not None and (not math.isfinite(v) or v <= 0) for v in values):
                 raise ValueError(f'prices must be positive and finite on {day}')
             rows.append((day, values))
     if len(rows) < 3: raise ValueError('at least three observations required')
