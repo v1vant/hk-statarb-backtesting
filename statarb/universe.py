@@ -104,7 +104,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                               replace(config, initial_cash=cash), costs, pair(train), liquidate=True)
         else:
             result = [{'date':day, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
-                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':''}
+                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
                       for day, _ in test]
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',
                      'y':selected['y'] if selected else ''} for row in result)
@@ -129,6 +129,9 @@ def main():
     parser.add_argument('--lookback',type=int,default=20)
     parser.add_argument('--entry',type=float,default=2.)
     parser.add_argument('--exit',type=float,default=.5)
+    parser.add_argument('--stop-z',type=float,help='adverse prior-close z-score stop')
+    parser.add_argument('--max-holding-bars',type=int,help='maximum close-to-close holding intervals')
+    parser.add_argument('--cooldown-bars',type=int,default=0,help='full bars after exit with no new entries')
     parser.add_argument('--commission-bps',type=float,default=3.)
     parser.add_argument('--tax-bps',type=float,default=10.85)
     parser.add_argument('--fee-schedule',help='CSV of effective_date,buy_bps,sell_bps; replaces --tax-bps')
@@ -150,7 +153,7 @@ def main():
         with open(args.csv,'rb') as source:
             for chunk in iter(lambda: source.read(1024*1024),b''):
                 digest.update(chunk)
-        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y)
+        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing)

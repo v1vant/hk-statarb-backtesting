@@ -66,11 +66,20 @@ class Config:
     periods_per_year: int = 252
     lot_x: int | None = None
     lot_y: int | None = None
+    stop_z: float | None = None
+    max_holding_bars: int | None = None
+    cooldown_bars: int = 0
     def __post_init__(self):
         if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.stop_z is not None and (not isfinite(self.stop_z) or self.stop_z <= self.entry):
+            raise ValueError('stop_z must be finite and greater than entry')
+        if self.max_holding_bars is not None and (type(self.max_holding_bars) is not int or self.max_holding_bars < 1):
+            raise ValueError('max_holding_bars must be a positive integer or None')
+        if type(self.cooldown_bars) is not int or self.cooldown_bars < 0:
+            raise ValueError('cooldown_bars must be a non-negative integer')
 
 def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
@@ -128,6 +137,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     state=0
     rows=[]
     previous=None
+    entered_at=None
+    cooldown_remaining=0
     for index, b in enumerate(bars):
         # Borrow is charged on prior close short market value for each elapsed bar.
         borrow = 0.0 if previous is None else (max(-qx*previous.x,0)+max(-qy*previous.y,0))*costs.annual_borrow_bps/10000/config.periods_per_year
@@ -147,18 +158,35 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             window=spread[-config.lookback:]
             sd=stdev(window)
             if sd > 1e-12: z=(window[-1]-mean(window))/sd
+        old_state=state
         new_state=state
-        if z is not None:
-            if state == 0:
+        exit_reason=''
+        reject_reason=''
+        if state == 0:
+            if z is not None:
                 if z >= config.entry: new_state=-1
                 elif z <= -config.entry: new_state=1
-            elif state == 1 and z >= -config.exit: new_state=0
-            elif state == -1 and z <= config.exit: new_state=0
+            if new_state and cooldown_remaining:
+                new_state=0
+                reject_reason='cooldown'
+        else:
+            adverse_stop = (z is not None and config.stop_z is not None and
+                            ((state == 1 and z <= -config.stop_z) or
+                             (state == -1 and z >= config.stop_z)))
+            timed_exit = (config.max_holding_bars is not None and
+                          index-entered_at >= config.max_holding_bars)
+            signal_exit = (z is not None and
+                           ((state == 1 and z >= -config.exit) or
+                            (state == -1 and z <= config.exit)))
+            if adverse_stop or timed_exit or signal_exit:
+                new_state=0
+                exit_reason = 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
         # A scheduled final-close liquidation suppresses any final-bar entry.
         if liquidate and index == len(bars)-1:
             new_state=0
+            if state: exit_reason='fold_end'
+            reject_reason=''
         turnover=fee=buy_notional=sell_notional=tax=execution_cost=0.0
-        reject_reason=''
         if new_state != state:
             # y - beta*x spread, scaled to gross market exposure at fill.
             if config.strategy == "ratio":
@@ -192,9 +220,17 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             cash -= dx*b.x+dy*b.y+fee
             qx,qy=target_x,target_y
             state=new_state
+        if old_state == 0 and state != 0:
+            entered_at=index
+            cooldown_remaining=0
+        elif old_state != 0 and state == 0:
+            entered_at=None
+            cooldown_remaining=config.cooldown_bars
+        elif old_state == 0 and state == 0 and cooldown_remaining:
+            cooldown_remaining -= 1
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason})
+        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows

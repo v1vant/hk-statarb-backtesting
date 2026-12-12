@@ -37,6 +37,18 @@ The first `--formation` observations are training/warm-up only; all remaining ob
 
 Metrics include total return, annualized sample volatility, zero-risk-free Sharpe, maximum drawdown including initial capital, turnover, fees and borrow. Annualization assumes 252 bars. They are descriptive, not evidence of profitability. Formation and parameter selection must remain separate from evaluation; a single split alone is not sufficient. Optional screening and walk-forward evaluation are described below; they do not prove significance or profitability.
 
+### Optional risk controls
+
+Both pair and universe commands accept `--stop-z`, `--max-holding-bars` and `--cooldown-bars`. They default to disabled, disabled and zero, respectively:
+
+```bash
+python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 3 --output /tmp/risk-example.csv
+```
+
+`stop-z` must exceed the entry threshold. It closes a long spread when the prior-close z-score is at or below `-stop-z`, or a short spread when it is at or above `stop-z`. Like the ordinary signal, the stop executes at the **next** close; it is not an intraday stop, price limit or guaranteed maximum loss. `max-holding-bars` is the maximum number of close-to-close intervals held: a position entered at one close with a limit of one is closed at the next close, even if the z-score cannot be computed. `cooldown-bars` blocks new entries for that many full bars immediately after any exit; its countdown advances even when no entry signal appears. Signals blocked by cooldown are recorded in `reject_reason`.
+
+`exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
+
 ## Walk-forward evaluation
 
 Pass `--walk-forward-bars 63` to refit the spread model every 63 test bars using the immediately preceding formation window. Folds start flat, liquidate at the scheduled final close (with costs), carry net capital forward, and do not overlap. An ending fragment of one or two bars is omitted and reported as `untested_tail_bars`. Formation may include earlier test periods, but never the current or future test period. For `ratio`, the same folds are used without OLS. JSON output reports every training/test date range, fit, and fold metrics. The last partial fold can be shorter than requested, provided it has at least three bars. Parameters and pair selection must themselves be chosen without inspecting these evaluation folds; for automatic per-fold pair screening, use the universe workflow below.
