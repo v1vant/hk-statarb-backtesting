@@ -1,0 +1,87 @@
+import csv
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from statarb.data import synthetic
+from statarb.portfolio_exposure import portfolio_exposure
+
+
+class PortfolioExposureTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.portfolio=os.path.join(self.tmp.name,'portfolio.csv'); self.pairs=os.path.join(self.tmp.name,'pairs.csv')
+        self.selection={'folds':[{'fold':1,'test_start':'2024-01-02','test_end':'2024-01-03',
+                                   'selected_pairs':[{'pair_id':'1:1','selected':{'x':'A','y':'B'}},
+                                                     {'pair_id':'1:2','selected':{'x':'C','y':'D'}}]},
+                                  {'fold':2,'test_start':'2024-01-04','test_end':'2024-01-04','selected_pairs':[]}]}
+        self.port_rows=[['2024-01-02',1,1000,1000,2],['2024-01-03',1,1000,1000,0],['2024-01-04',2,1000,1000,0]]
+        self.pair_rows=[['2024-01-02',1,'1:1','A','B',10,-5,10,20,500,500,1],
+                        ['2024-01-03',1,'1:1','A','B',0,0,10,20,500,500,0],
+                        ['2024-01-02',1,'1:2','C','D',2,-4,50,25,500,500,1],
+                        ['2024-01-03',1,'1:2','C','D',0,0,50,25,500,500,0]]
+        self.write()
+
+    def write(self):
+        with open(self.portfolio,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(['date','fold','equity','cash','open_pairs']); w.writerows(self.port_rows)
+        with open(self.pairs,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(['date','fold','pair_id','x','y','qx','qy','x_price','y_price','cash','equity','state']); w.writerows(self.pair_rows)
+
+    def test_symbol_notionals_and_cash_fold(self):
+        result=portfolio_exposure(self.portfolio,self.pairs,self.selection,gross_limit=.3)
+        self.assertAlmostEqual(result['daily'][0]['gross_exposure'],.4)
+        self.assertEqual(result['daily'][0]['net_exposure'],0)
+        self.assertEqual(result['daily'][0]['symbol_notionals'],{'A':100,'B':-100,'C':100,'D':-100})
+        self.assertAlmostEqual(result['maximum_symbol_exposure'],.1)
+        self.assertEqual(result['bars_above_gross_limit'],1)
+        self.assertEqual(result['daily'][2]['symbol_notionals'],{})
+
+    def test_missing_duplicate_and_mismatched_sleeves_fail(self):
+        self.pair_rows.pop(); self.write()
+        with self.assertRaisesRegex(ValueError,'missing or mismatched'): portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        self.pair_rows.append(self.pair_rows[0]); self.write()
+        with self.assertRaisesRegex(ValueError,'duplicate pair'): portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        self.pair_rows.pop(); self.pair_rows.append(['2024-01-03',1,'1:2','C','D',0,0,50,25,499,500,0]); self.write()
+        with self.assertRaisesRegex(ValueError,'sleeve equity'): portfolio_exposure(self.portfolio,self.pairs,self.selection)
+
+    def test_rejects_overlapping_symbols_and_incorrect_portfolio_cash(self):
+        self.pair_rows[2][3]='A'; self.pair_rows[3][3]='A'; self.write()
+        with self.assertRaisesRegex(ValueError,'invalid pair identity'): portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        self.selection['folds'][0]['selected_pairs'][1]['selected']['x']='A'
+        with self.assertRaisesRegex(ValueError,'overlapping'): portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        self.selection['folds'][0]['selected_pairs'][1]['selected']['x']='C'
+        self.pair_rows[2][3]='C'; self.pair_rows[3][3]='C'; self.port_rows[0][3]=999; self.write()
+        with self.assertRaisesRegex(ValueError,'do not reconcile'): portfolio_exposure(self.portfolio,self.pairs,self.selection)
+
+    def test_all_cash_fold_requires_no_sleeve_rows(self):
+        self.selection={'folds':[{'fold':2,'test_start':'2024-01-04','test_end':'2024-01-04','selected_pairs':[]}]}
+        self.port_rows=[['2024-01-04',2,1000,1000,0]]; self.pair_rows=[]; self.write()
+        result=portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        self.assertEqual(result['maximum_gross_exposure'],0)
+        self.assertEqual(result['daily'][0]['symbol_notionals'],{})
+
+    def test_actual_portfolio_cli_roundtrip_and_output_guard(self):
+        a,b=synthetic(105,42),synthetic(105,8)
+        source=os.path.join(self.tmp.name,'prices.csv'); report=os.path.join(self.tmp.name,'selection.json'); out=os.path.join(self.tmp.name,'exposure.json')
+        with open(source,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(['date','X','Y','Z','W'])
+            for first,second in zip(a,b): w.writerow([first.date,first.x,first.y,second.x,second.y])
+        cmd=[sys.executable,'-m','statarb.portfolio','--csv',source,'--formation','80','--test-size','25',
+             '--lookback','10','--entry','1.2','--screen-method','distance','--max-distance','1',
+             '--output',self.portfolio,'--pair-daily',self.pairs,'--report',report]
+        subprocess.run(cmd,check=True,capture_output=True,text=True)
+        risk=[sys.executable,'-m','statarb.portfolio_exposure','--portfolio',self.portfolio,
+              '--pair-daily',self.pairs,'--selection-report',report,'--output',out]
+        proc=subprocess.run(risk,capture_output=True,text=True)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        with open(out) as f: result=json.load(f)
+        self.assertEqual(result['bars'],25)
+        self.assertGreater(result['maximum_gross_exposure'],0)
+        self.assertEqual(len(result['selection_report_sha256']),64)
+        self.assertNotEqual(subprocess.run(risk[:-1]+[report],capture_output=True).returncode,0)
+
+
+if __name__=='__main__': unittest.main()
