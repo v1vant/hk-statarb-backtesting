@@ -182,6 +182,19 @@ The report records every candidate's validation result, selection, dates, fit, c
 
 Nested selection is **not** automatic pair selection, an overfitting correction, or proof of an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
 
+## Exposure and drawdown report
+
+Inspect marked positions in a completed pair, walk-forward, or universe daily result:
+
+```bash
+python3 -m statarb.exposure --csv results.csv --initial-equity 1000000 \
+  --gross-limit 1 --output /tmp/exposure.json
+```
+
+For each end-of-bar mark, the JSON records each leg's signed notional, gross exposure `(abs(x) + abs(y)) / equity`, net exposure `(x + y) / equity`, and drawdown from the running equity peak including initial equity. It summarizes the largest gross and absolute net exposures, the worst drawdown, invested bars and the number of bars above the specified gross multiple. A cash-only row may omit prices when its quantities are zero. Input must have strictly increasing dates and positive equity, and the report includes an input hash.
+
+This is a diagnostic of marked end-of-day positions, not an exposure or margin limit enforced by the simulator. Intraday peaks, financing, liquidity and broker margin requirements are not modeled; price gaps and fees can make actual exposure exceed the sizing target. Use the actual initial equity of the tested run and compare only results with compatible data and timing.
+
 ## Rolling relationship diagnostics
 
 For a preselected pair, inspect rolling formation-window OLS fits before fixing a model:
