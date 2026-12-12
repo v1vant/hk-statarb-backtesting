@@ -82,8 +82,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         expected={(day,name) for day,_ in observations for name in names}
         if set(metadata) != expected or any(not isinstance(item,SymbolDay) for item in metadata.values()):
             raise ValueError('metadata must cover every date and symbol exactly once')
-    if config.max_volume_fraction is not None and (metadata is None or any(item.volume is None for item in metadata.values())):
-        raise ValueError('volume constraint requires complete per-symbol volume metadata')
+    if (config.max_volume_fraction is not None or costs.impact_bps_at_full_volume) and (metadata is None or any(item.volume is None for item in metadata.values())):
+        raise ValueError('volume constraint or impact requires complete per-symbol volume metadata')
     rows, folds, cash, start = [], [], config.initial_cash, formation
     while len(observations) - start >= 3:
         end = min(start + test_size, len(observations))
@@ -200,6 +200,7 @@ def main():
     parser.add_argument('--fee-schedule',help='CSV of effective_date,buy_bps,sell_bps; replaces --tax-bps')
     parser.add_argument('--symbol-fees',help='CSV symbol,effective_date,buy_bps,sell_bps; overrides common flat tax')
     parser.add_argument('--slippage-bps',type=float,default=5.)
+    parser.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
     parser.add_argument('--lot-x',type=int,help='board lot for selected x, constant across universe')
     parser.add_argument('--lot-y',type=int,help='board lot for selected y, constant across universe')
     parser.add_argument('--borrow-bps',type=float,default=300.)
@@ -230,7 +231,7 @@ def main():
                 digest.update(chunk)
         config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
-        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
+        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule,impact_bps_at_full_volume=args.impact_bps)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
         rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method,args.screen_method,args.max_distance)
         metadata_digest=None

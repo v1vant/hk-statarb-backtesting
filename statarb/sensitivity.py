@@ -23,7 +23,7 @@ def scale_costs(base, fee_scale, borrow_scale):
                                  for r in schedule.rates))
     return Costs(base.commission_bps*fee_scale,base.tax_bps*fee_scale,
                  base.slippage_bps*fee_scale,base.annual_borrow_bps*borrow_scale,scaled(base.tax_schedule),
-                 base.specific_borrow_scale*borrow_scale,scaled(base.x_tax_schedule),scaled(base.y_tax_schedule))
+                 base.specific_borrow_scale*borrow_scale,scaled(base.x_tax_schedule),scaled(base.y_tax_schedule),base.impact_bps_at_full_volume*fee_scale)
 
 
 def run_sensitivity(bars, formation, test_size, config, base_costs, fee_scales, borrow_scales):
@@ -82,6 +82,7 @@ def main():
     parser.add_argument('--fee-schedule-x',help='override common schedule for x')
     parser.add_argument('--fee-schedule-y',help='override common schedule for y')
     parser.add_argument('--slippage-bps',type=float,default=5.)
+    parser.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
     parser.add_argument('--borrow-bps',type=float,default=300.)
     parser.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     parser.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
@@ -94,7 +95,7 @@ def main():
         inputs=[Path(p).resolve() for p in (args.csv,args.fee_schedule,args.fee_schedule_x,args.fee_schedule_y) if p]
         if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         bars=read_csv(args.csv) if args.csv else synthetic()
-        if args.max_volume_fraction is not None: require_volume(bars)
+        if args.max_volume_fraction is not None or args.impact_bps: require_volume(bars)
         config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,
@@ -103,7 +104,7 @@ def main():
         x_schedule=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         y_schedule=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule,
-                    x_tax_schedule=x_schedule,y_tax_schedule=y_schedule)
+                    x_tax_schedule=x_schedule,y_tax_schedule=y_schedule,impact_bps_at_full_volume=args.impact_bps)
         report=run_sensitivity(bars,args.formation,args.test_size,config,costs,args.fee_scales,args.borrow_scales)
         report.update(data='csv' if args.csv else 'synthetic',input_sha256=file_hash(args.csv) if args.csv else None,
                       fee_schedule_sha256=file_hash(args.fee_schedule) if args.fee_schedule else None,

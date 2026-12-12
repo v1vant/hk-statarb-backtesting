@@ -126,6 +126,7 @@ def main():
     p.add_argument('--commission-bps',type=float,default=3.)
     p.add_argument('--tax-bps',type=float,default=10.85)
     p.add_argument('--slippage-bps',type=float,default=5.)
+    p.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
     p.add_argument('--borrow-bps',type=float,default=300.)
     p.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     p.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
@@ -148,12 +149,12 @@ def main():
         bars=read_csv(args.csv,end_date=args.end_date) if args.csv else synthetic()
         if args.end_date and not args.csv:
             bars=[bar for bar in bars if bar.date<=args.end_date]
-        if args.max_volume_fraction is not None: require_volume(bars)
+        if args.max_volume_fraction is not None or args.impact_bps: require_volume(bars)
         base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,signal_scale=args.signal_scale,signal_lag=args.signal_lag,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,max_trade_loss=args.max_trade_loss,lot_x=args.lot_x,lot_y=args.lot_y)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         xs=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         ys=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None
-        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,x_tax_schedule=xs,y_tax_schedule=ys)
+        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,x_tax_schedule=xs,y_tax_schedule=ys,impact_bps_at_full_volume=args.impact_bps)
         rows,folds,tail=nested_walk_forward(bars,args.formation,args.validation,args.test_size,base,costs,specs,args.objective,args.min_trades)
         report={'data':'csv' if args.csv else 'synthetic','input_sha256':file_hash(args.csv) if args.csv else None,
                 'candidate_sha256':file_hash(args.candidates),'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,

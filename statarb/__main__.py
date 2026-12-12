@@ -37,6 +37,7 @@ def main():
     p.add_argument('--fee-schedule-y',help='override common schedule for y')
     p.add_argument('--tax-bps',type=float,default=10.85,help='approximate HK per-side tax/levy/fee in bps; verify for your dates and instrument')
     p.add_argument('--slippage-bps',type=float,default=5)
+    p.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
     p.add_argument('--lot-x',type=int,help='board lot for x; omit for fractional shares')
     p.add_argument('--lot-y',type=int,help='board lot for y; omit for fractional shares')
     p.add_argument('--borrow-bps',type=float,default=300)
@@ -53,7 +54,7 @@ def main():
     hashes={name:file_hash(path) for name,path in (('prices',a.csv),('fee_schedule',a.fee_schedule),
                                                    ('fee_schedule_x',a.fee_schedule_x),('fee_schedule_y',a.fee_schedule_y))} if a.report else None
     bars=read_csv(a.csv) if a.csv else synthetic()
-    if a.max_volume_fraction is not None: require_volume(bars)
+    if a.max_volume_fraction is not None or a.impact_bps: require_volume(bars)
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
     config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_trade_loss=a.max_trade_loss,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,signal_scale=a.signal_scale,signal_lag=a.signal_lag,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction,max_entry_imbalance=a.max_entry_imbalance)
@@ -62,7 +63,7 @@ def main():
     x_schedule=read_schedule(a.fee_schedule_x) if a.fee_schedule_x else None
     y_schedule=read_schedule(a.fee_schedule_y) if a.fee_schedule_y else None
     costs=Costs(a.commission_bps,a.tax_bps,a.slippage_bps,a.borrow_bps,schedule,
-                x_tax_schedule=x_schedule,y_tax_schedule=y_schedule)
+                x_tax_schedule=x_schedule,y_tax_schedule=y_schedule,impact_bps_at_full_volume=a.impact_bps)
     if a.walk_forward_bars is not None:
         rows,folds,tail=walk_forward(bars,a.formation,a.walk_forward_bars,config,costs)
     else:

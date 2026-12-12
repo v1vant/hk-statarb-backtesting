@@ -40,7 +40,7 @@ class ResearchPipelineTests(unittest.TestCase):
             run('statarb.universe','--csv',wide,'--metadata',meta,'--opens',opens,'--fill-at','open',
                 '--symbol-fees',fees,'--screen-method','distance','--max-distance','1',
                 '--formation','80','--test-size','25','--lookback','10','--entry','1.2',
-                '--max-volume-fraction','.1','--borrow-day-count','calendar',
+                '--max-volume-fraction','.1','--impact-bps','100','--borrow-day-count','calendar',
                 '--output',daily,'--report',report)
             trades=run('statarb.trades','--csv',daily,'--output',ledger)
             run('statarb.exposure','--csv',daily,'--initial-equity','1000000','--output',exposure)
@@ -60,6 +60,7 @@ class ResearchPipelineTests(unittest.TestCase):
             self.assertAlmostEqual(exposures['maximum_drawdown'],details['metrics']['max_drawdown'])
             self.assertEqual(volumes_report['unassessed'],0)
             self.assertGreater(volumes_report['order_legs'],0)
+            self.assertGreater(details['metrics']['impact_cost'],0)
             self.assertEqual(boot['observations'],50)
             for row in daily_rows:
                 if row['signal_date']: self.assertLess(row['signal_date'],row['date'])
