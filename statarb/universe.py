@@ -5,6 +5,7 @@ import csv
 import json
 import math
 import hashlib
+from itertools import combinations
 from pathlib import Path
 from dataclasses import asdict, replace
 from .core import Bar, Config, Costs, backtest, flat_rows, metrics
@@ -14,11 +15,11 @@ from .fees import TaxSchedule, read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh'):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
-    Choose the lowest BH-adjusted p-value, with input column order as tie-breaker,
+    Choose the lowest chosen-adjustment p-value, with input order as tie-breaker,
     requiring a successful test and positive OLS hedge ratio. Folds are isolated,
     and positions are closed at the selected fill on the final bar. A final tail shorter
     than three bars is explicitly reported, not tested.
@@ -33,6 +34,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         raise ValueError('formation must be at least 20 and cover lookback; test_size must be at least three')
     if not math.isfinite(max_q) or not 0 <= max_q <= 1:
         raise ValueError('max_q must be between 0 and 1')
+    if fdr_method not in ('bh','by'):
+        raise ValueError('fdr_method must be bh or by')
     if len(observations) - formation < 3:
         raise ValueError('not enough observations after formation')
     if symbol_fees is None:
@@ -100,7 +103,10 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
             candidates = screen(included, screen_train)
         else:
             candidates = []
-        eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r['p_adjusted_bh'] <= max_q]
+        qfield='p_adjusted_'+fdr_method
+        pair_order={pair:index for index,pair in enumerate(combinations(included,2))}
+        eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= max_q]
+        eligible.sort(key=lambda r:(r[qfield],pair_order[(r['x'],r['y'])]))
         selected = eligible[0] if eligible else None
         fold_id = len(folds) + 1
         if selected:
@@ -148,6 +154,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],
                       'test_start':test[0][0], 'test_end':test[-1][0],
                       'eligible_symbols':included, 'excluded_symbols':excluded, 'selected':selected, 'candidates':candidates,
+                      'fdr_method':fdr_method,
                       'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                       'metrics':metrics(result,cash,config.periods_per_year)})
         cash=result[-1]['equity']
@@ -163,7 +170,8 @@ def main():
     parser.add_argument('--allow-missing',action='store_true',help='allow blank prices; selected-pair test gaps abort the run')
     parser.add_argument('--formation',type=int,default=200)
     parser.add_argument('--test-size',type=int,default=63)
-    parser.add_argument('--max-q',type=float,default=.05,help='maximum BH-adjusted p-value')
+    parser.add_argument('--max-q',type=float,default=.05,help='maximum adjusted p-value')
+    parser.add_argument('--fdr-method',choices=['bh','by'],default='bh',help='multiple-testing adjustment used for selection')
     parser.add_argument('--strategy',choices=['spread','ratio'],default='spread')
     parser.add_argument('--fill-at',choices=['close','open'],default='close')
     parser.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
@@ -207,7 +215,7 @@ def main():
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
-        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data)
+        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method)
         metadata_digest=None
         if args.metadata:
             with open(args.metadata,'rb') as source:
@@ -221,7 +229,7 @@ def main():
                 'symbol_fee_schedules':{name:asdict(symbol_fees[name]) for name in names} if symbol_fees is not None else None,
                 'config':asdict(config),'costs':asdict(costs),
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
-                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,
+                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,'fdr_method':args.fdr_method,
                 'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as file:

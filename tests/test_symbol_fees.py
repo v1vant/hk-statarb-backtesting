@@ -49,7 +49,7 @@ class SymbolFeesTests(unittest.TestCase):
         with patch('statarb.universe.screen',return_value=[self.pairs[0]]):
             rows,_,_=walk_forward_universe(self.names,self.data,80,25,self.config,Costs(),symbol_fees=late)
             self.assertEqual(len(rows),75)  # Z is unused, so it does not block X/Y.
-        with patch('statarb.universe.screen',return_value=[self.pairs[1],self.pairs[0]]) as mocked:
+        with patch('statarb.universe.screen',return_value=[self.pairs[1],dict(self.pairs[0],p_adjusted_bh=.002)]) as mocked:
             with self.assertRaisesRegex(ValueError,'fee schedule for selected pair X/Z'):
                 walk_forward_universe(self.names,self.data,80,25,self.config,Costs(),symbol_fees=late)
             self.assertEqual(mocked.call_count,1)

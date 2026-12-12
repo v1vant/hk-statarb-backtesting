@@ -24,6 +24,13 @@ def adjust_bh(pvalues):
     return adjusted
 
 
+def adjust_by(pvalues):
+    """Benjamini-Yekutieli adjusted p-values for arbitrary dependence."""
+    adjusted=adjust_bh(pvalues)
+    harmonic=sum(1/i for i in range(1,len(pvalues)+1))
+    return [min(1.0,value*harmonic) for value in adjusted]
+
+
 def read_universe(path, end=None, allow_missing=False):
     """Read a synchronized universe; optionally retain blank prices as None."""
     if end is not None:
@@ -69,8 +76,9 @@ def read_formation(path, end):
     return names, rows
 
 
-def screen(names, rows):
-    """Test y on x in column order; errors count as p=1 for BH correction."""
+def screen(names, rows, *, sort_by='bh'):
+    """Test y on x in column order; errors count as p=1 for both corrections."""
+    if sort_by not in ('bh','by'): raise ValueError('sort_by must be bh or by')
     try:
         from statsmodels.tsa.stattools import coint
     except ImportError:
@@ -89,22 +97,25 @@ def screen(names, rows):
         except (ValueError, ArithmeticError) as exc:
             result['status'] = f'failed: {exc}'
         results.append(result)
-    for result, q in zip(results, adjust_bh([r['p_value'] for r in results])):
-        result['p_adjusted_bh'] = q
-    return sorted(results, key=lambda r: r['p_adjusted_bh'])
+    pvalues=[r['p_value'] for r in results]
+    for result, bh, by in zip(results,adjust_bh(pvalues),adjust_by(pvalues)):
+        result['p_adjusted_bh'] = bh
+        result['p_adjusted_by'] = by
+    return sorted(results, key=lambda r: r['p_adjusted_'+sort_by])
 
 
 def main():
     parser = argparse.ArgumentParser(description='Screen wide CSV using formation-only Engle-Granger tests')
     parser.add_argument('--csv', required=True, help='date followed by synchronized price columns')
     parser.add_argument('--formation-end', required=True, help='inclusive ISO date; later prices ignored')
+    parser.add_argument('--sort-by',choices=['bh','by'],default='bh',help='adjustment used for ordering')
     parser.add_argument('--output', default='screen.csv')
     args = parser.parse_args()
     try:
         if Path(args.csv).resolve() == Path(args.output).resolve():
             raise ValueError('output must differ from input file')
         names, rows = read_formation(args.csv, args.formation_end)
-        results = screen(names, rows)
+        results = screen(names, rows, sort_by=args.sort_by)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     with open(args.output, 'w', newline='', encoding='utf-8') as stream:
@@ -112,7 +123,7 @@ def main():
         writer.writeheader()
         writer.writerows(results)
     print(json.dumps({'formation_start': rows[0][0], 'formation_end': rows[-1][0],
-                      'pairs_tested': len(results), 'output': args.output}, indent=2))
+                      'pairs_tested': len(results), 'sort_by':args.sort_by,'output': args.output}, indent=2))
 
 if __name__ == '__main__':
     main()
