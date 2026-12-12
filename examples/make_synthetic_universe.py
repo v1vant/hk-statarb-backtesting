@@ -10,9 +10,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',default='synthetic-universe.csv')
     parser.add_argument('--metadata-output',help='also write synthetic per-symbol metadata')
+    parser.add_argument('--opens-output',help='also write synthetic opens equal to prior closes')
     args=parser.parse_args()
-    if args.metadata_output and Path(args.metadata_output).resolve()==Path(args.output).resolve():
-        parser.error('output and metadata-output must be different')
+    paths=[Path(p).resolve() for p in (args.output,args.metadata_output,args.opens_output) if p]
+    if len(paths)!=len(set(paths)):
+        parser.error('output paths must be different')
     rng=random.Random(7)
     z=80.0
     with open(args.output,'w',newline='') as stream:
@@ -29,6 +31,16 @@ def main():
             for row in reader:
                 for symbol in ('X','Y','Z'):
                     writer.writerow([row['date'],symbol,1,1,1,0,1])
+    if args.opens_output:
+        with open(args.output,newline='') as source, open(args.opens_output,'w',newline='') as target:
+            reader=csv.DictReader(source)
+            writer=csv.DictWriter(target,fieldnames=['date','X','Y','Z'])
+            writer.writeheader()
+            previous=None
+            for row in reader:
+                opening=previous if previous is not None else row
+                writer.writerow({'date':row['date'],**{symbol:opening[symbol] for symbol in ('X','Y','Z')}})
+                previous=row
     print('Wrote synthetic universe to',args.output)
 
 if __name__=='__main__': main()

@@ -65,7 +65,7 @@ class OpenFillTests(unittest.TestCase):
         changed[1]=replace(changed[1],x_open=-1)
         with self.assertRaisesRegex(ValueError,'open prices'): backtest(changed,0,1,self.config,Costs(),self.history)
         with self.assertRaises(ValueError): Config(fill_at='midday')
-        with self.assertRaisesRegex(ValueError,'close fills only'):
+        with self.assertRaisesRegex(ValueError,'open fills require open observations'):
             bars=synthetic(30)
             walk_forward_universe(['X','Y'],[(b.date,[b.x,b.y]) for b in bars],20,5,self.config,Costs())
 

@@ -38,6 +38,7 @@ def read_universe(path, end=None, allow_missing=False):
             raise ValueError('CSV needs date first and at least two uniquely named price columns')
         names, rows, last = columns[1:], [], ''
         for row in reader:
+            if None in row: raise ValueError('extra values in price CSV row')
             day = row['date']
             try:
                 if date.fromisoformat(day).isoformat() != day: raise ValueError

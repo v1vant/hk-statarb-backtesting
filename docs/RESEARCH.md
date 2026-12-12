@@ -1,6 +1,6 @@
 # Research guide and development roadmap
 
-This document is a practical starting point for a research process, not a claim of trading profitability. The framework is a daily-bar simulator with idealized close or pair-only open fills; it cannot establish live execution feasibility.
+This document is a practical starting point for a research process, not a claim of trading profitability. The framework is a daily-bar simulator with idealized next-close or next-open fills; it cannot establish live execution feasibility.
 
 ## Repeatable research process
 
@@ -22,7 +22,7 @@ Consult the original sources and broker documentation for the relevant period; r
 
 ## What is and is not implemented
 
-Implemented: next-close fills and optional next-open fills for preselected pairs, with entry quantities sized from prior closes; spread and ratio models with mean-reversion or relative-breakout signal modes, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow with optional supplied rates, limits and recalls, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection, supplied dated symbol metadata and symbol-keyed fee schedules, a trade ledger reconciled to daily equity, fixed-block bootstrap summaries for one or two aligned equity curves, and full-rerun fee and borrow sensitivity grids for preselected pairs. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+Implemented: next-close and optional next-open fills for pairs and selected universes, with entry quantities sized from prior closes; spread and ratio models with mean-reversion or relative-breakout signal modes, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow with optional supplied rates, limits and recalls, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection, supplied dated symbol metadata and symbol-keyed fee schedules, a trade ledger reconciled to daily equity, fixed-block bootstrap summaries for one or two aligned equity curves, and full-rerun fee and borrow sensitivity grids for preselected pairs. All examples are synthetic. See the README for exact timing and liquidation assumptions.
 
 Priority extensions:
 
