@@ -6,12 +6,14 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 from statarb import Config, Costs, metrics
 from statarb.data import synthetic
 from statarb.nested import prepare_candidates
 from statarb.nested_universe import nested_universe
 from statarb.trades import trade_ledger
 from statarb.universe import walk_forward_universe
+from statarb.screen import distance_screen
 
 
 class NestedUniverseTests(unittest.TestCase):
@@ -42,6 +44,29 @@ class NestedUniverseTests(unittest.TestCase):
         self.assertTrue(all(f['outer_screen']['formation_end']<f['test_start'] for f in folds))
         self.assertTrue(all(next(r for r in rows if r['date']==f['test_end'])['state']==0 for f in folds))
         self.assertAlmostEqual(sum(t['net_pnl'] for t in trade_ledger(rows)),rows[-1]['equity']-10000)
+
+    def test_screen_is_shared_only_for_identical_formation_inputs(self):
+        with patch('statarb.universe.distance_screen',wraps=distance_screen) as screen:
+            rows,folds,_=nested_universe(self.names,self.data,80,20,25,self.base,self.costs,self.specs,
+                                         objective='total_return',min_trades=0,screen_method='distance',max_distance=1)
+            # One inner and one outer screen per fold, regardless of candidate count.
+            self.assertEqual(screen.call_count,2*len(folds))
+            self.assertTrue(all(fold['selected'] is not None for fold in folds))
+        cache={}
+        with patch('statarb.universe.distance_screen',wraps=distance_screen) as screen:
+            _,first,_=walk_forward_universe(self.names,self.data[:105],80,25,self.base,self.costs,
+                                             screen_method='distance',max_distance=1,_screen_cache=cache)
+            original=first[0]['candidates'][0]['alpha']
+            first[0]['candidates'][0]['alpha']=999999
+            _,reused,_=walk_forward_universe(self.names,self.data[:105],80,25,self.base,self.costs,
+                                              screen_method='distance',max_distance=1,_screen_cache=cache)
+            self.assertEqual(screen.call_count,1)
+            self.assertEqual(reused[0]['candidates'][0]['alpha'],original)
+            changed=[(day,list(values)) for day,values in self.data[:105]]
+            changed[40][1][1]*=1.01
+            walk_forward_universe(self.names,changed,80,25,self.base,self.costs,
+                                  screen_method='distance',max_distance=1,_screen_cache=cache)
+            self.assertEqual(screen.call_count,2)
 
     def test_outer_data_cannot_affect_selection(self):
         rows,folds,_=nested_universe(self.names,self.data,80,20,25,self.base,self.costs,self.specs,

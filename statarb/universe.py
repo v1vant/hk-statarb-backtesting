@@ -8,6 +8,7 @@ import hashlib
 from itertools import combinations
 from pathlib import Path
 from dataclasses import asdict, replace
+from copy import deepcopy
 from .core import Bar, Config, Costs, backtest, flat_rows, metrics
 from .bootstrap import file_hash
 from .screen import read_universe, screen, distance_screen
@@ -15,7 +16,7 @@ from .fees import TaxSchedule, read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, _screen_cache=None):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
@@ -106,7 +107,14 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                 for j,idx in enumerate(indices):
                     if metadata is not None: factors[j] *= metadata[(day,names[idx])].split
                 screen_train.append((day,[values[idx]*factors[j] for j,idx in enumerate(indices)]))
-            candidates = screen(included, screen_train) if screen_method=='cointegration' else distance_screen(included, screen_train)
+            # Private, run-local cache used by nested selection. The complete
+            # formation input (including split adjustments) is part of the key.
+            key=(screen_method,tuple(included),tuple((day,tuple(values)) for day,values in screen_train)) if _screen_cache is not None else None
+            if _screen_cache is not None and key in _screen_cache:
+                candidates=deepcopy(_screen_cache[key])
+            else:
+                candidates=screen(included, screen_train) if screen_method=='cointegration' else distance_screen(included, screen_train)
+                if _screen_cache is not None: _screen_cache[key]=deepcopy(candidates)
         else:
             candidates = []
         qfield='p_adjusted_'+fdr_method if screen_method=='cointegration' else 'distance'

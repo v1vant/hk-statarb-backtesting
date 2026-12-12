@@ -42,22 +42,23 @@ def nested_universe(names, observations, formation, validation, test_size, base,
         expected={(day,name) for day,_ in observations for name in names}
         if set(metadata)!=expected or any(not isinstance(value,SymbolDay) for value in metadata.values()):
             raise ValueError('metadata must cover every date and symbol exactly once')
-    def run(start,end,train_length,test_length,config):
+    def run(start,end,train_length,test_length,config,screen_cache):
         data=observations[start:end]
         subset=({(day,name):metadata[(day,name)] for day,_ in data for name in names} if metadata is not None else None)
         opens=open_observations[start:end] if open_observations is not None else None
         return walk_forward_universe(names,data,train_length,test_length,config,costs,max_q,
-                                     subset,allow_missing,symbol_fees,opens,fdr_method,screen_method,max_distance)
+                                     subset,allow_missing,symbol_fees,opens,fdr_method,screen_method,max_distance,
+                                     _screen_cache=screen_cache)
     rows=[]; folds=[]; cash=base.initial_cash; start=formation
     while len(observations)-start>=3:
         end=min(start+test_size,len(observations))
         train_start=start-formation
         inner_length=formation-validation
-        choices=[]; best=None
+        choices=[]; best=None; screen_cache={}
         for ident,template in candidates:
             config=replace(template,initial_cash=cash)
             try:
-                inner,inner_folds,_=run(train_start,start,inner_length,validation,config)
+                inner,inner_folds,_=run(train_start,start,inner_length,validation,config,screen_cache)
             except InsolvencyError as exc:
                 choices.append({'id':ident,'status':'insolvent','score':None,
                                 'error':{'date':exc.day,'stage':exc.stage,'equity':exc.equity}})
@@ -77,7 +78,7 @@ def nested_universe(names, observations, formation, validation, test_size, base,
             result=[{**r,'x':'','y':''} for r in flat_rows((day for day,_ in observations[start:end]),cash)]
         else:
             _,selected,config=best
-            result,outer_folds,_=run(train_start,end,formation,end-start,config)
+            result,outer_folds,_=run(train_start,end,formation,end-start,config,screen_cache)
             outer_screen=outer_folds[0]
         rows.extend({**row,'fold':fold_id,'candidate':selected or ''} for row in result)
         folds.append({'fold':fold_id,'inner_train_start':observations[train_start][0],
