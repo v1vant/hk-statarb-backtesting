@@ -111,6 +111,7 @@ class Config:
     borrow_day_count: str = "bars"
     max_volume_fraction: float | None = None
     signal_scale: str = "standard"
+    signal_lag: int = 1
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -129,6 +130,8 @@ class Config:
             raise ValueError('borrow_day_count must be bars or calendar')
         if self.fill_at not in ('close','open'):
             raise ValueError('fill_at must be close or open')
+        if type(self.signal_lag) is not int or self.signal_lag < 1:
+            raise ValueError('signal_lag must be a positive integer')
         if self.signal_scale not in ('standard','mad'):
             raise ValueError('signal_scale must be standard or mad')
         if self.signal_mode not in ('reversion','momentum'):
@@ -214,6 +217,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     previous=None
     entered_at=None
     cooldown_remaining=0
+    signal_queue=[]
     for index, b in enumerate(bars):
         # Borrow is charged on prior close short market value for each elapsed bar.
         borrow_x=borrow_y=0.0
@@ -239,7 +243,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         equity_before_trade=equity
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} before fill')
         if equity <= 0: raise InsolvencyError(b.date, 'before_fill', equity)
-        z=None
+        computed_z=None
         if len(spread) >= config.lookback:
             window=spread[-config.lookback:]
             if config.signal_scale == 'mad':
@@ -248,7 +252,11 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             else:
                 center=mean(window)
                 scale=stdev(window)
-            if scale > 1e-12: z=(window[-1]-center)/scale
+            if scale > 1e-12: computed_z=(window[-1]-center)/scale
+        # The model is fixed at the start of this run. Only signals generated
+        # after that point enter the queue, avoiding a retrospective model fit.
+        signal_queue.append(computed_z)
+        z=signal_queue[-config.signal_lag] if len(signal_queue)>=config.signal_lag else None
         old_state=state
         new_state=state
         exit_reason=''
