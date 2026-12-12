@@ -2,6 +2,8 @@ import argparse, csv, json
 from .core import Config, Costs, backtest, fit_ols, metrics
 from .data import read_csv, synthetic
 from .walkforward import walk_forward
+from .fees import read_schedule
+from pathlib import Path
 
 def main():
     p=argparse.ArgumentParser(description='Out-of-sample fixed-hedge pairs backtest')
@@ -13,18 +15,23 @@ def main():
     p.add_argument('--entry',type=float,default=2.0)
     p.add_argument('--exit',type=float,default=0.5)
     p.add_argument('--commission-bps',type=float,default=3)
-    p.add_argument('--tax-bps',type=float,default=10.84,help='approximate HK per-side tax/levy/fee in bps; verify for your dates and instrument')
+    p.add_argument('--fee-schedule',help='CSV effective_date,buy_bps,sell_bps; replaces --tax-bps')
+    p.add_argument('--tax-bps',type=float,default=10.85,help='approximate HK per-side tax/levy/fee in bps; verify for your dates and instrument')
     p.add_argument('--slippage-bps',type=float,default=5)
     p.add_argument('--lot-x',type=int,help='board lot for x; omit for fractional shares')
     p.add_argument('--lot-y',type=int,help='board lot for y; omit for fractional shares')
     p.add_argument('--borrow-bps',type=float,default=300)
     p.add_argument('--output',default='results.csv')
-    a=p.parse_args(); bars=read_csv(a.csv) if a.csv else synthetic()
+    a=p.parse_args()
+    input_paths=[Path(path).resolve() for path in (a.csv,a.fee_schedule) if path]
+    if Path(a.output).resolve() in input_paths: p.error('output must differ from input files')
+    bars=read_csv(a.csv) if a.csv else synthetic()
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
     config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y)
     alpha,beta=fit_ols(train) if a.strategy == "spread" else (0.0,1.0)
-    costs=Costs(a.commission_bps,a.tax_bps,a.slippage_bps,a.borrow_bps)
+    schedule=read_schedule(a.fee_schedule) if a.fee_schedule else None
+    costs=Costs(a.commission_bps,a.tax_bps,a.slippage_bps,a.borrow_bps,schedule)
     if a.walk_forward_bars is not None:
         rows,folds,tail=walk_forward(bars,a.formation,a.walk_forward_bars,config,costs)
     else:

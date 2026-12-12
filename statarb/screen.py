@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 from datetime import date
+from pathlib import Path
 from .core import Bar, fit_ols
 
 
@@ -92,6 +93,8 @@ def main():
     parser.add_argument('--output', default='screen.csv')
     args = parser.parse_args()
     try:
+        if Path(args.csv).resolve() == Path(args.output).resolve():
+            raise ValueError('output must differ from input file')
         names, rows = read_formation(args.csv, args.formation_end)
         results = screen(names, rows)
     except (OSError, ValueError, RuntimeError) as exc:

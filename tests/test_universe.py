@@ -58,12 +58,14 @@ class UniverseTests(unittest.TestCase):
         try: import statsmodels
         except ImportError: self.skipTest('optional statsmodels not installed')
         with tempfile.TemporaryDirectory() as d:
-            source=os.path.join(d,'data.csv'); target=os.path.join(d,'results.csv'); report=os.path.join(d,'report.json')
+            source=os.path.join(d,'data.csv'); target=os.path.join(d,'results.csv'); report=os.path.join(d,'report.json'); fees=os.path.join(d,'fees.csv')
+            with open(fees,'w') as f: f.write('effective_date,buy_bps,sell_bps\n2019-01-01,3,5\n')
             subprocess.run([sys.executable,'-m','examples.make_synthetic_universe','--output',source],check=True,capture_output=True,text=True)
-            proc=subprocess.run([sys.executable,'-m','statarb.universe','--csv',source,'--formation','200','--test-size','63','--max-q','1','--output',target,'--report',report],check=True,capture_output=True,text=True)
+            proc=subprocess.run([sys.executable,'-m','statarb.universe','--csv',source,'--formation','200','--test-size','63','--max-q','1','--fee-schedule',fees,'--output',target,'--report',report],check=True,capture_output=True,text=True)
             self.assertEqual(json.loads(proc.stdout)['folds'],5)
             with open(report) as f: data=json.load(f)
             self.assertTrue(any(f['selected'] for f in data['folds']))
+            self.assertEqual(data['costs']['tax_schedule']['rates'][0]['sell_bps'],5.0)
             self.assertTrue(all(len(f['candidates'])==3 for f in data['folds']))
             with open(target,newline='') as f: self.assertEqual(len(list(csv.DictReader(f))),300)
 

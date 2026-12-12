@@ -9,6 +9,7 @@ from pathlib import Path
 from dataclasses import asdict, replace
 from .core import Bar, Config, Costs, backtest, metrics
 from .screen import read_universe, screen
+from .fees import read_schedule
 
 
 def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05):
@@ -28,6 +29,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         raise ValueError('max_q must be between 0 and 1')
     if len(observations) - formation < 3:
         raise ValueError('not enough observations after formation')
+    costs.tax_rates(observations[formation][0])
     # Validate direct callers too. A common date grid with no silent filling is required.
     if any(len(values) != len(names) for _, values in observations):
         raise ValueError('every observation must have one price per name')
@@ -50,7 +52,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                               replace(config, initial_cash=cash), costs, pair(train), liquidate=True)
         else:
             result = [{'date':day, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
-                       'state':0, 'z':None, 'turnover':0.0, 'fees':0.0, 'borrow':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':''}
+                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':''}
                       for day, _ in test]
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',
                      'y':selected['y'] if selected else ''} for row in result)
@@ -74,7 +76,8 @@ def main():
     parser.add_argument('--entry',type=float,default=2.)
     parser.add_argument('--exit',type=float,default=.5)
     parser.add_argument('--commission-bps',type=float,default=3.)
-    parser.add_argument('--tax-bps',type=float,default=10.84)
+    parser.add_argument('--tax-bps',type=float,default=10.85)
+    parser.add_argument('--fee-schedule',help='CSV of effective_date,buy_bps,sell_bps; replaces --tax-bps')
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--lot-x',type=int,help='board lot for selected x, constant across universe')
     parser.add_argument('--lot-y',type=int,help='board lot for selected y, constant across universe')
@@ -83,7 +86,8 @@ def main():
     parser.add_argument('--report',default='universe-report.json')
     args=parser.parse_args()
     try:
-        paths=[Path(path).resolve() for path in (args.csv,args.output,args.report)]
+        inputs=[args.csv] + ([args.fee_schedule] if args.fee_schedule else [])
+        paths=[Path(path).resolve() for path in (*inputs,args.output,args.report)]
         if len(set(paths)) != len(paths):
             raise ValueError('input, output, and report paths must be different')
         names, data=read_universe(args.csv)
@@ -92,7 +96,8 @@ def main():
             for chunk in iter(lambda: source.read(1024*1024),b''):
                 digest.update(chunk)
         config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y)
-        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps)
+        schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
+        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q)
         report={'input_path':str(paths[0]),'input_sha256':digest.hexdigest(),
                 'config':asdict(config),'costs':asdict(costs),

@@ -5,6 +5,7 @@ from math import sqrt, isfinite, log, trunc
 from statistics import mean, stdev
 from typing import Sequence
 from datetime import date
+from .fees import TaxSchedule
 
 @dataclass(frozen=True)
 class Bar:
@@ -25,12 +26,30 @@ class Costs:
     tax_bps: float = 0.0
     slippage_bps: float = 0.0
     annual_borrow_bps: float = 0.0
+    tax_schedule: TaxSchedule | None = None
     def __post_init__(self):
         if any(not isfinite(v) or v < 0 for v in (self.commission_bps,self.tax_bps,self.slippage_bps,self.annual_borrow_bps)):
             raise ValueError('costs must be finite and non-negative')
+        if self.tax_schedule is not None and not isinstance(self.tax_schedule, TaxSchedule):
+            raise ValueError('tax_schedule must be a TaxSchedule')
     @property
     def rate(self):
+        if self.tax_schedule is not None:
+            raise ValueError('scheduled costs have no single rate')
         return (self.commission_bps + self.tax_bps + self.slippage_bps) / 10000
+
+    def tax_rates(self, day):
+        if self.tax_schedule is None: return self.tax_bps, self.tax_bps
+        rate = self.tax_schedule.at(day)
+        return rate.buy_bps, rate.sell_bps
+
+    def trade_costs(self, day, *signed_notionals):
+        buy=sum(max(value,0.0) for value in signed_notionals)
+        sell=sum(max(-value,0.0) for value in signed_notionals)
+        buy_rate,sell_rate=self.tax_rates(day)
+        tax=(buy*buy_rate+sell*sell_rate)/10000
+        execution=(buy+sell)*(self.commission_bps+self.slippage_bps)/10000
+        return buy,sell,tax,execution
 
 @dataclass(frozen=True)
 class Config:
@@ -87,6 +106,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     receives no return before its close. Open holdings are marked, not liquidated.
     """
     validate(bars)
+    costs.tax_rates(bars[0].date)  # Fail closed when a dated schedule starts too late.
     if history:
         validate(history)
         if history[-1].date >= bars[0].date: raise ValueError('history must precede test')
@@ -132,7 +152,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         # A scheduled final-close liquidation suppresses any final-bar entry.
         if liquidate and index == len(bars)-1:
             new_state=0
-        turnover=fee=0.0
+        turnover=fee=buy_notional=sell_notional=tax=execution_cost=0.0
         reject_reason=''
         if new_state != state:
             # y - beta*x spread, scaled to gross market exposure at fill.
@@ -158,13 +178,14 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                     new_state=state
             dx,dy=target_x-qx,target_y-qy
             turnover=abs(dx*b.x)+abs(dy*b.y)
-            fee=turnover*costs.rate
+            buy_notional,sell_notional,tax,execution_cost=costs.trade_costs(b.date,dx*b.x,dy*b.y)
+            fee=tax+execution_cost
             cash -= dx*b.x+dy*b.y+fee
             qx,qy=target_x,target_y
             state=new_state
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason})
+        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
@@ -179,4 +200,4 @@ def metrics(rows, initial_cash=1_000_000.0, periods_per_year=252):
     for value in values[1:]:
         peak=max(peak,value)
         drawdown=min(drawdown,value/peak-1)
-    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows)}
+    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'tax':sum(r.get('tax',0.0) for r in rows),'execution_cost':sum(r.get('execution_cost',0.0) for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows)}
