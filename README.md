@@ -33,6 +33,15 @@ Use a consistent currency and synchronized trading calendar for both legs. Use r
 - `spread`: ordinary least squares fits `y = alpha + beta*x` on the formation sample, then trades the fixed-share spread `y - alpha - beta*x` using rolling z-score entry and exit thresholds.
 - `ratio`: trades the rolling z-score of `log(y/x)`, with equal-dollar long and short legs at entry. It does not fit or use OLS; reported alpha=0 and beta=1 are placeholders.
 
+Each model can use `--signal-mode reversion` (the default) or `--signal-mode momentum`. For a high positive z-score, reversion shorts the spread while momentum goes long; for a low negative z-score their directions reverse. Reversion exits as z returns toward zero. Momentum exits its long when z falls to `exit` or below, and exits its short when z rises to `-exit` or above. This is a **relative z-score breakout baseline**, not a conventional return-based time-series or cross-sectional momentum strategy. It uses the same position sizing, formation window, execution, costs and optional controls as reversion:
+
+```bash
+python3 -m statarb --strategy spread --signal-mode momentum --walk-forward-bars 63 --output /tmp/momentum.csv
+python3 -m statarb --strategy ratio --signal-mode reversion --walk-forward-bars 63 --output /tmp/reversion.csv
+```
+
+The universe command also accepts `--signal-mode`; it still uses the same cointegration-based pair screen even for momentum. No result establishes profitability, and comparing variants on a final holdout would consume that holdout.
+
 The first `--formation` observations are training/warm-up only; all remaining observations are out of sample. On each test bar, the signal uses the preceding close and rolling observations through that close; the next close is the assumed fill. The fill bar's close-to-close move before the fill is not earned by the new position. Holdings remain fixed shares until an exit except for supplied splits, and open holdings are marked at the final close rather than forcibly liquidated. The latter means terminal liquidation costs are excluded. Orders execute as atomic full pairs, with fractional shares by default; cash, short proceeds, fixed-share P&L, costs and short borrow are tracked. There is no margin or interest model. Costs may reduce exposure slightly below the stated gross fraction.
 
 Metrics include total return, annualized sample volatility, zero-risk-free Sharpe, maximum drawdown including initial capital, turnover, fees and borrow. Annualization assumes 252 bars. They are descriptive, not evidence of profitability. Formation and parameter selection must remain separate from evaluation; a single split alone is not sufficient. Optional screening and walk-forward evaluation are described below; they do not prove significance or profitability.
@@ -47,7 +56,7 @@ python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 
 
 `stop-z` must exceed the entry threshold. It closes a long spread when the prior-close z-score is at or below `-stop-z`, or a short spread when it is at or above `stop-z`. Like the ordinary signal, the stop executes at the **next** close; it is not an intraday stop, price limit or guaranteed maximum loss. `max-holding-bars` is the maximum number of close-to-close intervals held: a position entered at one close with a limit of one is closed at the next close, even if the z-score cannot be computed. `cooldown-bars` blocks new entries for that many full bars immediately after any exit; its countdown advances even when no entry signal appears. Signals blocked by cooldown are recorded in `reject_reason`.
 
-`exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
+`exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. For momentum, an adverse gap may trigger both the z-stop and the normal exit; the z-stop takes priority. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
 
 ### Trade ledger
 

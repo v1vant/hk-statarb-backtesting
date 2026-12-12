@@ -69,11 +69,14 @@ class Config:
     stop_z: float | None = None
     max_holding_bars: int | None = None
     cooldown_bars: int = 0
+    signal_mode: str = "reversion"
     def __post_init__(self):
         if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.signal_mode not in ('reversion','momentum'):
+            raise ValueError('signal_mode must be reversion or momentum')
         if self.stop_z is not None and (not isfinite(self.stop_z) or self.stop_z <= self.entry):
             raise ValueError('stop_z must be finite and greater than entry')
         if self.max_holding_bars is not None and (type(self.max_holding_bars) is not int or self.max_holding_bars < 1):
@@ -164,8 +167,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         reject_reason=''
         if state == 0:
             if z is not None:
-                if z >= config.entry: new_state=-1
-                elif z <= -config.entry: new_state=1
+                direction=1 if config.signal_mode == 'momentum' else -1
+                if z >= config.entry: new_state=direction
+                elif z <= -config.entry: new_state=-direction
             if new_state and cooldown_remaining:
                 new_state=0
                 reject_reason='cooldown'
@@ -175,9 +179,14 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                              (state == -1 and z >= config.stop_z)))
             timed_exit = (config.max_holding_bars is not None and
                           index-entered_at >= config.max_holding_bars)
-            signal_exit = (z is not None and
-                           ((state == 1 and z >= -config.exit) or
-                            (state == -1 and z <= config.exit)))
+            if config.signal_mode == 'reversion':
+                signal_exit = (z is not None and
+                               ((state == 1 and z >= -config.exit) or
+                                (state == -1 and z <= config.exit)))
+            else:
+                signal_exit = (z is not None and
+                               ((state == 1 and z <= config.exit) or
+                                (state == -1 and z >= -config.exit)))
             if adverse_stop or timed_exit or signal_exit:
                 new_state=0
                 exit_reason = 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'

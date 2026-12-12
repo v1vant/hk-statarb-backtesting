@@ -126,6 +126,7 @@ def main():
     parser.add_argument('--test-size',type=int,default=63)
     parser.add_argument('--max-q',type=float,default=.05,help='maximum BH-adjusted p-value')
     parser.add_argument('--strategy',choices=['spread','ratio'],default='spread')
+    parser.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
     parser.add_argument('--lookback',type=int,default=20)
     parser.add_argument('--entry',type=float,default=2.)
     parser.add_argument('--exit',type=float,default=.5)
@@ -153,7 +154,7 @@ def main():
         with open(args.csv,'rb') as source:
             for chunk in iter(lambda: source.read(1024*1024),b''):
                 digest.update(chunk)
-        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)
+        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing)
@@ -165,7 +166,7 @@ def main():
                 'metadata_path':str(Path(args.metadata).resolve()) if args.metadata else None,'metadata_sha256':metadata_digest,
                 'config':asdict(config),'costs':asdict(costs),
                 'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,
-                'strategy':args.strategy,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
+                'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as file:
             writer=csv.DictWriter(file,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
