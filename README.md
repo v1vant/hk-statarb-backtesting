@@ -50,6 +50,21 @@ To export the universe metadata file too, the same long input must contain expli
 
 Yahoo Finance labels its historical “Close” as [split-adjusted](https://finance.yahoo.com/quote/0005.HK/history/). Such data should be declared `vendor-adjusted`, not raw; they are useful for exploratory signal checks but cannot by themselves reproduce historical executable prices and action cash flows. Use a suitable licensed source of raw, point-in-time data for serious execution research. [HKEX historical data services](https://www.hkex.com.hk/Global/Exchange/FAQ/Market-Data/Getting-Market-Data/Historical-Data?sc_lang=en) are one possible source; product terms and coverage should be checked.
 
+## Audit input data
+
+Use the read-only audit before running a strategy:
+
+```bash
+python3 -m statarb.audit --csv /tmp/wide.csv --pair 0005.HK 0011.HK \
+  --stale-bars 5 --return-threshold 0.25 --output /tmp/data-audit.json
+```
+
+The report includes per-symbol coverage, runs of blank prices, runs of exactly identical closes, unusually large absolute one-observation returns, dates where every symbol is missing, and overlap for an optional pair. The return threshold is a fraction, so `0.25` means 25%. A repeated close is a review flag, not proof of stale data; large returns can reflect real events. Missing observations are never filled or bridged. Without a calendar, “one observation” may span more than one actual market session.
+
+Add `--metadata /tmp/metadata.csv` to account for supplied splits and cash dividends in the jump check: the simple ex-date return is `split * (close + dividend) / previous_close - 1`, with dividend per post-split share. Without metadata, jumps use the raw close ratio and can flag legitimate actions. Stale runs always compare raw closes. This is a diagnostic, not a total-return index or a check of action completeness.
+
+Add `--expected-sessions sessions.csv` to flag expected dates absent from the entire price file and observed dates not in the list. The CSV needs one strictly increasing ISO `date` column; include precisely the period to audit. Returns and identical-price runs break across missing or unexpected sessions. The tool does not create a market calendar or distinguish half-days, holidays, typhoons and suspensions; build and verify the session list for the relevant venue and period using sources such as the [HKEX calendar](https://www.hkex.com.hk/News/HKEX-Calendar?sc_lang=en). The audit cannot detect every bad price, prove a quote executable or eliminate survivorship bias. Its JSON includes input hashes and flags, and no source file is changed.
+
 ## Strategies and timing
 
 - `spread`: ordinary least squares fits `y = alpha + beta*x` on the formation sample, then trades the fixed-share spread `y - alpha - beta*x` using rolling z-score entry and exit thresholds.
