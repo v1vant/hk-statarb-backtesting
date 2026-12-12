@@ -238,6 +238,20 @@ python3 -m statarb.bootstrap --csv results.csv --initial-equity 1000000 \
 
 The benchmark buys x and y at the first close using the stated fractions of initial capital, with proportional entry fees reserved inside each allocation. It holds fractional shares, applies supplied subsequent splits and cash dividends, and retains dividends as cash without reinvestment. It neither receives the first bar's dividend nor pays hypothetical final-sale costs. Common or leg-specific fee schedules and commission/slippage assumptions can be supplied as in the pair command. Its output works with the bootstrap and exposure reports; the bootstrap requires exactly matching dates. Match the date range, initial equity, data and assumptions deliberately. This long-only benchmark has different market exposure from a long-short strategy; it is a reference, not a market-neutral control or a risk-matched comparison. First-close benchmark entries can also differ in timing from strategy open fills. No interest, withholding, rights or other complex actions are modeled.
 
+## Rolling market exposure
+
+To inspect a strategy's historical sensitivity to a market benchmark, provide a second `date,equity` CSV with exactly matching dates:
+
+```bash
+python3 -m statarb.market_exposure --csv results.csv --initial-equity 1000000 \
+  --benchmark market.csv --benchmark-initial-equity 100 \
+  --window 63 --output /tmp/market-exposure.json
+```
+
+For each date after the warmup, the report regresses strategy arithmetic returns on benchmark returns with an intercept, using the preceding 63 observations through the previous date. It reports the fitted beta, per-bar intercept, correlation and training dates; a constant benchmark window is marked undefined. The first return in each file is measured from its specified initial equity. Both series must cover the same dates and use compatible currency, market-close timing and return conventions; no calendar matching or currency conversion is inferred.
+
+This is an in-sample rolling descriptive regression, not a forecast, factor-neutrality guarantee, significance test or causal attribution. A market index alone cannot capture sector, style, currency or other exposures. The intercept is not a risk-free-adjusted alpha. Stale prices, asynchronous closes, short samples and changing relationships can materially distort the estimate.
+
 ## Entry hedge balance
 
 Use `--max-entry-imbalance 0.1` on the pair, universe, nested or sensitivity command to reject an entry when its absolute net notional exceeds 10% of gross notional at the prior-close sizing prices. The check uses the proposed quantities **after** board-lot rounding and rejects both legs with `entry_imbalance`; it does not resize them. The daily `entry_imbalance` field records the measured fraction when the check is reached. Nested candidates may specify their own `max_entry_imbalance`.
