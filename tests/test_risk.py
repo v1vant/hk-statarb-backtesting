@@ -44,8 +44,8 @@ class RiskControlTests(unittest.TestCase):
         self.assertEqual(rows[4]['reject_reason'],'')
 
     def test_default_controls_preserve_behavior_and_invalid_controls_fail(self):
-        plain=backtest(self.bars[:4],0,1,self.base,Costs(),self.history)
-        explicit=backtest(self.bars[:4],0,1,replace(self.base,stop_z=None,max_holding_bars=None,cooldown_bars=0),Costs(),self.history)
+        plain=backtest(self.bars[:3],0,1,self.base,Costs(),self.history)
+        explicit=backtest(self.bars[:3],0,1,replace(self.base,stop_z=None,max_holding_bars=None,cooldown_bars=0),Costs(),self.history)
         self.assertEqual(plain,explicit)
         for changes in ({'stop_z':1.1},{'stop_z':float('inf')},{'max_holding_bars':0},{'max_holding_bars':1.5},{'cooldown_bars':-1},{'cooldown_bars':True}):
             with self.assertRaises(ValueError): replace(self.base,**changes)

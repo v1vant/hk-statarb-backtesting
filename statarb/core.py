@@ -206,12 +206,16 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             if state: exit_reason='fold_end'
             reject_reason=''
         turnover=fee=buy_notional=sell_notional=tax=execution_cost=0.0
+        sizing_date=''
+        sizing_x=sizing_y=None
         if new_state != state:
-            # For open fills, size from known prior closes, adjusted for this bar's split.
-            if config.fill_at == 'open' and new_state:
+            # Both execution modes size entries using only the previous close.
+            # Split factors are assumed known before submission.
+            if new_state:
                 reference=previous if previous is not None else (history[-1] if history else None)
-                if reference is None: raise ValueError('open fill entry requires a prior close')
+                if reference is None: raise ValueError('entry requires a prior close for sizing')
                 size_x,size_y=reference.x/b.x_split,reference.y/b.y_split
+                sizing_date,sizing_x,sizing_y=reference.date,size_x,size_y
             else:
                 size_x,size_y=fill_x,fill_y
             if config.strategy == "ratio":
@@ -255,7 +259,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             cooldown_remaining -= 1
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows

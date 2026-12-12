@@ -33,7 +33,7 @@ class FrameworkTests(unittest.TestCase):
     def test_ratio_entry_has_equal_dollar_legs(self):
         rows=backtest(self.test,self.alpha,self.beta,replace(self.cfg,strategy='ratio'),history=self.train)
         idx=next(i for i,r in enumerate(rows) if r['turnover'])
-        self.assertAlmostEqual(rows[idx]['qx']*self.test[idx].x,-rows[idx]['qy']*self.test[idx].y)
+        self.assertAlmostEqual(rows[idx]['qx']*rows[idx]['sizing_x'],-rows[idx]['qy']*rows[idx]['sizing_y'])
     def test_reject_bad_data(self):
         with self.assertRaises(ValueError): fit_ols([Bar('2020-01-01',1,1),Bar('2020-01-01',2,2),Bar('2020-01-02',3,3)])
         with self.assertRaises(ValueError): Costs(tax_bps=-1)

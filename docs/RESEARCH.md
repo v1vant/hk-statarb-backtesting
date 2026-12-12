@@ -22,7 +22,7 @@ Consult the original sources and broker documentation for the relevant period; r
 
 ## What is and is not implemented
 
-Implemented: next-close fills and optional next-open fills for preselected pairs; spread and ratio models with mean-reversion or relative-breakout signal modes, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata, a trade ledger reconciled to daily equity, and fixed-block bootstrap summaries for one or two aligned equity curves. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+Implemented: next-close fills and optional next-open fills for preselected pairs, with entry quantities sized from prior closes; spread and ratio models with mean-reversion or relative-breakout signal modes, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata, a trade ledger reconciled to daily equity, and fixed-block bootstrap summaries for one or two aligned equity curves. All examples are synthetic. See the README for exact timing and liquidation assumptions.
 
 Priority extensions:
 
