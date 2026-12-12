@@ -211,6 +211,19 @@ python3 -m statarb.bootstrap --csv results.csv --initial-equity 1000000 \
 
 The benchmark buys x and y at the first close using the stated fractions of initial capital, with proportional entry fees reserved inside each allocation. It holds fractional shares, applies supplied subsequent splits and cash dividends, and retains dividends as cash without reinvestment. It neither receives the first bar's dividend nor pays hypothetical final-sale costs. Common or leg-specific fee schedules and commission/slippage assumptions can be supplied as in the pair command. Its output works with the bootstrap and exposure reports; the bootstrap requires exactly matching dates. Match the date range, initial equity, data and assumptions deliberately. This long-only benchmark has different market exposure from a long-short strategy; it is a reference, not a market-neutral control or a risk-matched comparison. First-close benchmark entries can also differ in timing from strategy open fills. No interest, withholding, rights or other complex actions are modeled.
 
+## Prior-volume liquidity diagnostic
+
+For a fixed-pair backtest, provide a separate CSV with `date,x_volume,y_volume`, where volumes are shares traded in the corresponding historical share units and dates are strictly increasing:
+
+```bash
+python3 -m statarb.liquidity --csv results.csv --volumes pair-volumes.csv \
+  --threshold 0.05 --max-age-days 7 --output /tmp/liquidity.json
+```
+
+The report reconstructs each leg's signed share order from the change in position after applying that day's supplied split. It divides the absolute order size by volume from the immediately preceding result bar, converting that volume into current share units for a same-day split. For the first result bar, it uses the latest earlier volume date within `--max-age-days`; it cannot verify whether that date was the previous market session. Later missing previous-bar volume is not filled from older observations. Missing, stale, or zero volume is marked unassessed. The report includes source dates and input hashes, and assumes the result starts flat. It does not support universe results, whose selected symbols can change.
+
+This is an ex-ante order-size indicator, not actual participation or a capacity model. Previous-day volume can differ substantially from volume available at the modeled fill; price impact, intraday liquidity, order-book depth, limits, partial fills and cancellations remain unmodeled. The report does not alter positions or reject trades. Verify volume units, corporate-action conventions, exchange calendars and data availability before drawing conclusions.
+
 ## Exposure and drawdown report
 
 Inspect marked positions in a completed pair, walk-forward, or universe daily result:
