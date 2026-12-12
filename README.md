@@ -111,6 +111,21 @@ python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 
 
 `exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. For momentum, an adverse gap may trigger both the z-stop and the normal exit; the z-stop takes priority. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
 
+### Cost-sensitivity grid
+
+For a **preselected pair**, rerun the same walk-forward strategy across a predeclared grid of proportional transaction costs and short-borrow assumptions:
+
+```bash
+python3 -m statarb.sensitivity --fee-scales 0 1 2 --borrow-scales 0 1 2 \
+  --formation 200 --test-size 63 --output /tmp/cost-grid.json
+```
+
+By default this uses synthetic data; supply `--csv pair.csv` and, if appropriate, `--fee-schedule fees.csv` for your own research. A fee scale multiplies commission, slippage and both sides of the flat or dated fee schedule. A borrow scale separately multiplies annual short-borrow bps. `1` means the configured base assumptions and `0` removes that category. The output records the complete configuration, scaled costs, input hashes, fold metrics and trade summaries for every combination. It permits up to 100 unique combinations. Use `--help` for strategy, execution and risk-control options.
+
+Each scenario is a **full rerun**, including position sizing, lot rounding, fees, borrow, fold-end liquidation and any rejected orders. Signals may lead to different executed positions when costs affect available equity or lot sizes, so results need not vary monotonically. Scenarios where equity becomes nonpositive are reported as `insolvent` with the simulated date and stage; they have no completed performance statistics. The model stops at insolvency and does not simulate margin calls, liquidation mechanics or losses beyond that point.
+
+The grid is descriptive and covers only a preselected pair, not automated universe selection. It does not estimate real market impact, borrow availability, changing spreads or strategy-selection bias. Choose the grid before evaluating a separate holdout; using the holdout to tune assumptions consumes it.
+
 ### Bootstrap a backtest or paired comparison
 
 The optional bootstrap command resamples fixed-length circular blocks of daily **net equity returns**. It runs with the standard library and reads the daily CSV output from either backtester:

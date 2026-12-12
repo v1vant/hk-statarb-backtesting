@@ -7,6 +7,14 @@ from typing import Sequence
 from datetime import date
 from .fees import TaxSchedule
 
+class InsolvencyError(ValueError):
+    """Backtest halted because marked equity is no longer positive."""
+    def __init__(self, day, stage, equity):
+        self.day = day
+        self.stage = stage
+        self.equity = equity
+        super().__init__(f'equity exhausted on {day} ({stage}); backtest stopped')
+
 @dataclass(frozen=True)
 class Bar:
     date: str
@@ -165,7 +173,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         fill_x,fill_y=(b.x_open,b.y_open) if config.fill_at == 'open' else (b.x,b.y)
         equity = cash+qx*fill_x+qy*fill_y
         equity_before_trade=equity
-        if equity <= 0: raise ValueError('equity exhausted; backtest stopped')
+        if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} before fill')
+        if equity <= 0: raise InsolvencyError(b.date, 'before_fill', equity)
         z=None
         if len(spread) >= config.lookback:
             window=spread[-config.lookback:]
@@ -258,7 +267,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         elif old_state == 0 and state == 0 and cooldown_remaining:
             cooldown_remaining -= 1
         equity=cash+qx*b.x+qy*b.y
-        if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
+        if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
+        if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
         rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b

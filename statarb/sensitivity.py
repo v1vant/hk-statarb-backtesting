@@ -1,0 +1,104 @@
+"""Rerun a fixed pair strategy across fee and borrow scenarios."""
+from __future__ import annotations
+import argparse
+import json
+import math
+from dataclasses import asdict
+from pathlib import Path
+from .bootstrap import file_hash
+from .core import Config, Costs, InsolvencyError, metrics, validate
+from .data import read_csv, synthetic
+from .fees import TaxRate, TaxSchedule, read_schedule
+from .trades import summarize, trade_ledger
+from .walkforward import walk_forward
+
+
+def scale_costs(base, fee_scale, borrow_scale):
+    """Scale all proportional transaction charges separately from borrow."""
+    if not all(math.isfinite(v) and v>=0 for v in (fee_scale,borrow_scale)):
+        raise ValueError('multipliers must be finite and non-negative')
+    schedule=None
+    if base.tax_schedule is not None:
+        schedule=TaxSchedule(tuple(TaxRate(r.effective_date,r.buy_bps*fee_scale,r.sell_bps*fee_scale)
+                                   for r in base.tax_schedule.rates))
+    return Costs(base.commission_bps*fee_scale,base.tax_bps*fee_scale,
+                 base.slippage_bps*fee_scale,base.annual_borrow_bps*borrow_scale,schedule)
+
+
+def run_sensitivity(bars, formation, test_size, config, base_costs, fee_scales, borrow_scales):
+    """Run all predeclared scenarios; insolvencies remain visible, not discarded."""
+    validate(bars)
+    if type(formation) is not int or type(test_size) is not int or formation<max(3,config.lookback) or test_size<3:
+        raise ValueError('formation must cover lookback; test_size must be at least three')
+    if len(bars)-formation<3: raise ValueError('not enough test bars')
+    if not fee_scales or not borrow_scales or len(fee_scales)*len(borrow_scales)>100:
+        raise ValueError('supply between 1 and 100 scenarios')
+    if len(set(fee_scales))!=len(fee_scales) or len(set(borrow_scales))!=len(borrow_scales):
+        raise ValueError('duplicate scenario multipliers are not allowed')
+    # Validate every scenario and schedule before running or writing any report.
+    prepared=[(f,b,scale_costs(base_costs,f,b)) for f in fee_scales for b in borrow_scales]
+    base_costs.tax_rates(bars[formation].date)
+    if config.fill_at=='open' and any(bar.x_open is None or bar.y_open is None for bar in bars[formation:]):
+        raise ValueError('open fills require x_open and y_open on every test bar')
+    scenarios=[]
+    for fee_scale,borrow_scale,costs in prepared:
+        scenario={'fee_scale':fee_scale,'borrow_scale':borrow_scale,'costs':asdict(costs)}
+        try:
+            rows,folds,tail=walk_forward(bars,formation,test_size,config,costs)
+            scenario.update(status='ok',metrics=metrics(rows,config.initial_cash,config.periods_per_year),
+                            trades=summarize(trade_ledger(rows)),folds=folds,untested_tail_bars=tail)
+        except InsolvencyError as exc:
+            scenario.update(status='insolvent',error={'date':exc.day,'stage':exc.stage,'equity':exc.equity})
+        scenarios.append(scenario)
+    return {'config':asdict(config),'base_costs':asdict(base_costs),'formation_bars':formation,'test_size':test_size,
+            'input_start':bars[0].date,'input_end':bars[-1].date,'scenario_count':len(scenarios),'scenarios':scenarios}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--csv',help='pair CSV; omit for synthetic data')
+    parser.add_argument('--formation',type=int,default=200)
+    parser.add_argument('--test-size',type=int,default=63)
+    parser.add_argument('--strategy',choices=['spread','ratio'],default='spread')
+    parser.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
+    parser.add_argument('--fill-at',choices=['close','open'],default='close')
+    parser.add_argument('--lookback',type=int,default=20)
+    parser.add_argument('--entry',type=float,default=2.)
+    parser.add_argument('--exit',type=float,default=.5)
+    parser.add_argument('--gross',type=float,default=1.)
+    parser.add_argument('--initial-cash',type=float,default=1_000_000.)
+    parser.add_argument('--lot-x',type=int)
+    parser.add_argument('--lot-y',type=int)
+    parser.add_argument('--stop-z',type=float)
+    parser.add_argument('--max-holding-bars',type=int)
+    parser.add_argument('--cooldown-bars',type=int,default=0)
+    parser.add_argument('--commission-bps',type=float,default=3.)
+    parser.add_argument('--tax-bps',type=float,default=10.85)
+    parser.add_argument('--fee-schedule',help='CSV of effective_date,buy_bps,sell_bps')
+    parser.add_argument('--slippage-bps',type=float,default=5.)
+    parser.add_argument('--borrow-bps',type=float,default=300.)
+    parser.add_argument('--fee-scales',type=float,nargs='+',default=[0.,1.,2.])
+    parser.add_argument('--borrow-scales',type=float,nargs='+',default=[0.,1.,2.])
+    parser.add_argument('--output',help='optional JSON report; also printed to stdout')
+    args=parser.parse_args()
+    try:
+        inputs=[Path(p).resolve() for p in (args.csv,args.fee_schedule) if p]
+        if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
+        bars=read_csv(args.csv) if args.csv else synthetic()
+        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,
+                      entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
+                      lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,
+                      max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)
+        schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
+        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
+        report=run_sensitivity(bars,args.formation,args.test_size,config,costs,args.fee_scales,args.borrow_scales)
+        report.update(data='csv' if args.csv else 'synthetic',input_sha256=file_hash(args.csv) if args.csv else None,
+                      fee_schedule_sha256=file_hash(args.fee_schedule) if args.fee_schedule else None)
+        encoded=json.dumps(report,indent=2,allow_nan=False)
+        if args.output:
+            with open(args.output,'w',encoding='utf-8') as f: f.write(encoded+'\n')
+    except (OSError,ValueError) as exc:
+        parser.error(str(exc))
+    print(encoded)
+
+if __name__=='__main__': main()
