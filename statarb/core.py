@@ -13,6 +13,10 @@ class Bar:
     y: float
     x_shortable: bool = True
     y_shortable: bool = True
+    x_dividend: float = 0.0
+    y_dividend: float = 0.0
+    x_split: float = 1.0
+    y_split: float = 1.0
 
 @dataclass(frozen=True)
 class Costs:
@@ -49,23 +53,35 @@ def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
     if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
     if any(type(b.x_shortable) is not bool or type(b.y_shortable) is not bool for b in bars): raise ValueError('shortability flags must be booleans')
+    if any(not all(isfinite(v) and v >= 0 for v in (b.x_dividend,b.y_dividend)) or not all(isfinite(v) and v > 0 for v in (b.x_split,b.y_split)) for b in bars):
+        raise ValueError('dividends must be finite and nonnegative; split factors must be finite and positive')
     try:
         if any(date.fromisoformat(b.date).isoformat() != b.date for b in bars): raise ValueError
     except ValueError:
         raise ValueError('dates must be ISO YYYY-MM-DD') from None
     if any(a.date >= b.date for a,b in zip(bars,bars[1:])): raise ValueError('dates must be strictly increasing')
 
+def adjusted_prices(bars):
+    """Point-in-time forward split adjustment; dividend adjustments are separate."""
+    factor_x=factor_y=1.0
+    for b in bars:
+        factor_x *= b.x_split
+        factor_y *= b.y_split
+        yield b.x*factor_x, b.y*factor_y
+
+
 def fit_ols(bars: Sequence[Bar]):
-    """Fit y = alpha + beta*x on formation data only."""
+    """Fit y = alpha + beta*x on forward split-adjusted formation data only."""
     validate(bars)
-    mx, my = mean(b.x for b in bars), mean(b.y for b in bars)
-    denom = sum((b.x-mx)**2 for b in bars)
+    prices=list(adjusted_prices(bars))
+    mx, my = mean(x for x,_ in prices), mean(y for _,y in prices)
+    denom = sum((x-mx)**2 for x,_ in prices)
     if denom <= 1e-20: raise ValueError('formation x has zero variance')
-    beta = sum((b.x-mx)*(b.y-my) for b in bars)/denom
+    beta = sum((x-mx)*(y-my) for x,y in prices)/denom
     return my-beta*mx, beta
 
 def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Config(), costs: Costs = Costs(), history: Sequence[Bar] = (), liquidate: bool = False):
-    """Signals use prior closes; fills occur at the current close. Positions are fixed shares.
+    """Signals use prior closes; fills occur at the current close. Splits adjust shares.
 
     history is pre-test data for signal warmup, never traded. The initial test bar
     receives no return before its close. Open holdings are marked, not liquidated.
@@ -75,9 +91,13 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         validate(history)
         if history[-1].date >= bars[0].date: raise ValueError('history must precede test')
     if not all(isfinite(v) for v in (alpha,beta)): raise ValueError('invalid model')
-    def signal_value(b):
-        return log(b.y/b.x) if config.strategy == "ratio" else b.y-alpha-beta*b.x
-    spread = [signal_value(b) for b in history]
+    def signal_value(x,y):
+        return log(y/x) if config.strategy == "ratio" else y-alpha-beta*x
+    spread = [signal_value(x,y) for x,y in adjusted_prices(history)]
+    factor_x=factor_y=1.0
+    for b in history:
+        factor_x *= b.x_split
+        factor_y *= b.y_split
     cash=config.initial_cash
     qx=qy=0.0
     state=0
@@ -87,6 +107,14 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         # Borrow is charged on prior close short market value for each elapsed bar.
         borrow = 0.0 if previous is None else (max(-qx*previous.x,0)+max(-qy*previous.y,0))*costs.annual_borrow_bps/10000/config.periods_per_year
         cash -= borrow
+        # Entitlement belongs to shares held before this bar's close fill.
+        # Split factors are new shares per old share; dividend is per new share.
+        qx *= b.x_split
+        qy *= b.y_split
+        factor_x *= b.x_split
+        factor_y *= b.y_split
+        dividend = qx*b.x_dividend + qy*b.y_dividend
+        cash += dividend
         equity = cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted; backtest stopped')
         z=None
@@ -112,10 +140,10 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 target_y = new_state*equity*config.gross/(2*b.y)
                 target_x = -new_state*equity*config.gross/(2*b.x)
             else:
-                unit_gross = b.y + abs(beta)*b.x
+                unit_gross = factor_y*b.y + abs(beta)*factor_x*b.x
                 size = equity*config.gross/unit_gross if new_state else 0.0
-                target_y = new_state*size
-                target_x = -new_state*beta*size
+                target_y = new_state*size*factor_y
+                target_x = -new_state*beta*size*factor_x
             if new_state:
                 if (target_x < 0 and not b.x_shortable) or (target_y < 0 and not b.y_shortable):
                     reject_reason='short_unavailable'
@@ -136,8 +164,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             state=new_state
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow,'reject_reason':reject_reason})
-        spread.append(signal_value(b))
+        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason})
+        spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
 
@@ -151,4 +179,4 @@ def metrics(rows, initial_cash=1_000_000.0, periods_per_year=252):
     for value in values[1:]:
         peak=max(peak,value)
         drawdown=min(drawdown,value/peak-1)
-    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'borrow':sum(r['borrow'] for r in rows)}
+    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows)}

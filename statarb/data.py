@@ -13,7 +13,11 @@ def read_csv(path):
             if value not in ('true', 'false', '1', '0'):
                 raise ValueError(f'{name} must be true, false, 1, or 0')
             return value in ('true', '1')
-        bars=[Bar(r['date'],float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable')) for r in reader]
+        def number(row, name, default):
+            return float(row[name]) if name in row else default
+        bars=[Bar(r['date'],float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable'),
+                  number(r,'x_dividend',0.0),number(r,'y_dividend',0.0),
+                  number(r,'x_split',1.0),number(r,'y_split',1.0)) for r in reader]
     validate(bars)
     return bars
 

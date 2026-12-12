@@ -26,14 +26,14 @@ python3 -m statarb --csv prices.csv --formation 252 --strategy spread --output r
 python3 -m statarb --csv prices.csv --formation 252 --strategy ratio --tax-bps 0 --commission-bps 1 --slippage-bps 2 --borrow-bps 100
 ```
 
-Use a consistent currency and synchronized trading calendar for both legs. Provide point-in-time, appropriately adjusted data; don't forward-fill suspensions or use future-adjusted data without understanding the implications. No real Hong Kong market data is bundled. Parameters can be inspected with `python3 -m statarb --help`.
+Use a consistent currency and synchronized trading calendar for both legs. Use raw executable closes when supplying corporate actions; do not also provide adjusted closes or the actions will be double-counted. Don't forward-fill suspensions or use future-adjusted data without understanding the implications. No real Hong Kong market data is bundled. Parameters can be inspected with `python3 -m statarb --help`.
 
 ## Strategies and timing
 
 - `spread`: ordinary least squares fits `y = alpha + beta*x` on the formation sample, then trades the fixed-share spread `y - alpha - beta*x` using rolling z-score entry and exit thresholds.
 - `ratio`: trades the rolling z-score of `log(y/x)`, with equal-dollar long and short legs at entry. It does not fit or use OLS; reported alpha=0 and beta=1 are placeholders.
 
-The first `--formation` observations are training/warm-up only; all remaining observations are out of sample. On each test bar, the signal uses the preceding close and rolling observations through that close; the next close is the assumed fill. The fill bar's close-to-close move before the fill is not earned by the new position. Holdings remain fixed shares until an exit, and open holdings are marked at the final close rather than forcibly liquidated. The latter means terminal liquidation costs are excluded. Orders execute as atomic full pairs, with fractional shares by default; cash, short proceeds, fixed-share P&L, costs and short borrow are tracked. There is no margin or interest model. Costs may reduce exposure slightly below the stated gross fraction.
+The first `--formation` observations are training/warm-up only; all remaining observations are out of sample. On each test bar, the signal uses the preceding close and rolling observations through that close; the next close is the assumed fill. The fill bar's close-to-close move before the fill is not earned by the new position. Holdings remain fixed shares until an exit except for supplied splits, and open holdings are marked at the final close rather than forcibly liquidated. The latter means terminal liquidation costs are excluded. Orders execute as atomic full pairs, with fractional shares by default; cash, short proceeds, fixed-share P&L, costs and short borrow are tracked. There is no margin or interest model. Costs may reduce exposure slightly below the stated gross fraction.
 
 Metrics include total return, annualized sample volatility, zero-risk-free Sharpe, maximum drawdown including initial capital, turnover, fees and borrow. Annualization assumes 252 bars. They are descriptive, not evidence of profitability. Formation and parameter selection must remain separate from evaluation; a single split alone is not sufficient. Optional screening and walk-forward evaluation are described below; they do not prove significance or profitability.
 
@@ -70,13 +70,27 @@ For a preselected pair, `--lot-x 100 --lot-y 500` rounds each entry toward zero 
 
 The universe workflow accepts `--lot-x` and `--lot-y`, but these are constant for the selected x and y legs across *all* symbols and folds, so they are suitable only when those assumptions are valid for the entire universe. Its wide CSV currently has no per-symbol short-availability fields and assumes both legs shortable. Neither workflow models odd-lot execution, partial fills, actual locate quantities, tick-rule compliance or forced recalls. Board-lot rounding changes hedge balance.
 
+### Dividends and splits for a preselected pair
+
+The pair CSV can optionally include `x_dividend`, `y_dividend`, `x_split` and `y_split`. Missing dividend columns default to zero; missing split columns default to one. Values must be provided for every row of an included column. Prices must be **raw**, in one currency, and the dates must correspond to the ex-date:
+
+```csv
+date,x,y,x_dividend,y_dividend,x_split,y_split
+2024-01-02,100,50,0,0,1,1
+2024-01-03,50,49,0,1,2,1
+```
+
+A split factor is new shares per old share (2 for a 2-for-1 split). At the start of the ex-date bar, after prior-close borrow is charged, holdings are multiplied by that day's split factors. Cash dividends per **post-split share** are then credited for long shares and debited for short shares held from the previous close; new positions opened at the ex-date close receive no entitlement. Cash is recognized on ex-date, not payment date. Execution uses raw prices; OLS and signals use a causal forward split-adjusted price series, and spread hedge quantities are scaled for the adjustment. Signals are not dividend-adjusted, and a dividend can therefore move the signal. Output includes daily net `dividend` and split factors, and metrics include total net dividends.
+
+This is a simplified accounting model: it does not model withholding tax, payment-date cash timing, fractional-share cash-in-lieu, stock dividends, rights issues, special distributions, spin-offs, delistings, or vendor corrections. The universe workflow accepts price-only data and does not apply these action fields. Ensure action data are complete and point-in-time; neither adjusted prices nor missing events can be detected automatically.
+
 For a practical process, source links, data requirements, and the outstanding development roadmap, see [the research guide](docs/RESEARCH.md).
 
 ## Costs and Hong Kong caveats
 
-The command-line defaults are illustrative: 3 bps commission, 10.84 bps combined tax/exchange charges, 5 bps slippage per traded notional, and 300 bps annualized short borrow on prior-close short notional per trading bar. The combined charge roughly represents 10 bps stamp duty plus SFC levy, AFRC levy and exchange trading fee; it is a flat approximation applied to **both** legs and sides. Actual schedules vary by date, instrument, broker, venue and exemptions; rounding, clearing, minimum brokerage, lot sizes and historical rate changes are not modeled. In particular, synthetic history beginning in 2020 does not use historically correct fee schedules. Check the [HKEX transaction fee schedule](https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction?sc_lang=en) and broker terms before use.
+The command-line defaults are illustrative: 3 bps commission, 10.84 bps combined tax/exchange charges, 5 bps slippage per traded notional, and 300 bps annualized short borrow on prior-close short notional per trading bar. The combined charge roughly represents 10 bps stamp duty plus SFC levy, AFRC levy and exchange trading fee; it is a flat approximation applied to **both** legs and sides. Actual schedules vary by date, instrument, broker, venue and exemptions; statutory fee rounding, clearing, minimum brokerage and historical rate changes are not modeled. In particular, synthetic history beginning in 2020 does not use historically correct fee schedules. Check the [HKEX transaction fee schedule](https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction?sc_lang=en) and broker terms before use.
 
-The simulator does not independently verify Hong Kong short-selling eligibility or locates, nor does it model recalls, the tick rule, corporate actions, dividends owed on shorts, stock suspensions, settlement, liquidity, market impact or exchange holidays. Optional board-lot and supplied shortability constraints are described above. Adjusted closes alone cannot faithfully represent cash dividends and executable fills. A strategy can look profitable here and be impossible or unprofitable to trade. No live trading is included.
+The simulator does not independently verify Hong Kong short-selling eligibility or locates, nor does it model recalls, the tick rule, complex corporate actions, stock suspensions, settlement, liquidity, market impact or exchange holidays. Simple supplied splits and cash dividends are described above. Optional board-lot and supplied shortability constraints are described above. Adjusted closes alone cannot faithfully represent cash dividends and executable fills. A strategy can look profitable here and be impossible or unprofitable to trade. No live trading is included.
 
 ## Code and references
 
