@@ -15,12 +15,14 @@ def main():
     p.add_argument('--commission-bps',type=float,default=3)
     p.add_argument('--tax-bps',type=float,default=10.84,help='approximate HK per-side tax/levy/fee in bps; verify for your dates and instrument')
     p.add_argument('--slippage-bps',type=float,default=5)
+    p.add_argument('--lot-x',type=int,help='board lot for x; omit for fractional shares')
+    p.add_argument('--lot-y',type=int,help='board lot for y; omit for fractional shares')
     p.add_argument('--borrow-bps',type=float,default=300)
     p.add_argument('--output',default='results.csv')
     a=p.parse_args(); bars=read_csv(a.csv) if a.csv else synthetic()
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
-    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit)
+    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y)
     alpha,beta=fit_ols(train) if a.strategy == "spread" else (0.0,1.0)
     costs=Costs(a.commission_bps,a.tax_bps,a.slippage_bps,a.borrow_bps)
     if a.walk_forward_bars is not None:

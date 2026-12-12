@@ -7,7 +7,7 @@ This document is a practical starting point for a research process, not a claim 
 1. Record a hypothesis, universe, point-in-time membership, data source, timestamp conventions, adjustment policy, parameter range and planned evaluation before testing. Include delisted securities and retain a genuinely untouched final holdout.
 2. Obtain synchronized histories without filling missing prices across suspensions. Check data rights, currencies, calendar, duplicates, symbol changes, stale closes, corporate actions, extreme returns and constituent changes. A wide CSV must be complete over the formation sample; the screener rejects missing values rather than silently imputing them.
 3. Restrict screening to the formation sample. Investigate whether series plausibly satisfy the I(1) assumptions of the Engle–Granger procedure, use economic relationships and liquidity filters, and record all tested hypotheses. Choose a direction before screening. The optional screener tests one direction per pair and applies a Benjamini–Hochberg correction; correlated pairs can complicate its statistical interpretation.
-4. Evaluate the preselected pair and predeclared parameters in out-of-sample folds. Use the walk-forward mode for repeated model fitting, remembering it does not redo pair selection. Any selection of the pair, parameters or cost assumptions based on those folds converts them into development data. Reserve a final holdout or use properly nested evaluation.
+4. Evaluate the preselected pair and predeclared parameters in out-of-sample folds. Use the preselected-pair walk-forward mode for repeated model fitting, or the universe workflow to re-screen each fold using only its formation window. Any selection of the pair, parameters or cost assumptions based on those folds converts them into development data. Reserve a final holdout or use properly nested evaluation.
 5. Examine fold-level behavior, turnover and drawdown, concentration, spread behavior, breaks, and sensitivity to plausible execution costs and borrow. Compare against simple benchmarks and test across market regimes. Avoid treating an annualized Sharpe from a short or autocorrelated sample as proof.
 6. Separately assess whether a short can actually be located and executed, whether lot sizes permit the hedge, and how distributions and corporate actions affect each leg. Record decisions and assumptions so another researcher can reproduce the result.
 
@@ -22,13 +22,13 @@ Consult the original sources and broker documentation for the relevant period; r
 
 ## What is and is not implemented
 
-Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, isolated walk-forward folds, and an optional formation-only cointegration screener. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional board-lot and supplied shortability constraints, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection. All examples are synthetic. See the README for exact timing and liquidation assumptions.
 
 Priority extensions:
 
 - Point-in-time data adapters and quality reports, with explicit calendars and corporate-action conventions; separate raw execution prices from adjusted research signals and model dividends owed by shorts.
 - Historical per-instrument fees and rounding; board lots, borrow availability and recalls, short-sale eligibility, trading halts and cash/margin constraints.
-- Formation-only universe construction and pair selection inside each walk-forward fold, plus nested parameter selection and a locked final holdout.
+- Point-in-time universe membership, per-symbol availability and lot metadata inside each fold, nested parameter selection and a locked final holdout.
 - More robust cointegration diagnostics and multiple-testing controls under dependent tests; bootstrap uncertainty intervals, structural-break checks, capacity and execution sensitivity.
 - Additional strategies and benchmarks, configuration files, reproducible experiment metadata, trade-level reporting and audit trails.
 

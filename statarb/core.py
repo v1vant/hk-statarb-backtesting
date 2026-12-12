@@ -1,7 +1,7 @@
 """Small, auditable daily-close backtester for research, not order execution."""
 from __future__ import annotations
 from dataclasses import dataclass
-from math import sqrt, isfinite, log
+from math import sqrt, isfinite, log, trunc
 from statistics import mean, stdev
 from typing import Sequence
 from datetime import date
@@ -11,6 +11,8 @@ class Bar:
     date: str
     x: float
     y: float
+    x_shortable: bool = True
+    y_shortable: bool = True
 
 @dataclass(frozen=True)
 class Costs:
@@ -35,13 +37,18 @@ class Config:
     gross: float = 1.0
     initial_cash: float = 1_000_000.0
     periods_per_year: int = 252
+    lot_x: int | None = None
+    lot_y: int | None = None
     def __post_init__(self):
         if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
             raise ValueError('invalid strategy configuration')
+        if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
+            raise ValueError('board lots must be positive integers or None')
 
 def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
     if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
+    if any(type(b.x_shortable) is not bool or type(b.y_shortable) is not bool for b in bars): raise ValueError('shortability flags must be booleans')
     try:
         if any(date.fromisoformat(b.date).isoformat() != b.date for b in bars): raise ValueError
     except ValueError:
@@ -98,6 +105,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         if liquidate and index == len(bars)-1:
             new_state=0
         turnover=fee=0.0
+        reject_reason=''
         if new_state != state:
             # y - beta*x spread, scaled to gross market exposure at fill.
             if config.strategy == "ratio":
@@ -108,6 +116,18 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 size = equity*config.gross/unit_gross if new_state else 0.0
                 target_y = new_state*size
                 target_x = -new_state*beta*size
+            if new_state:
+                if (target_x < 0 and not b.x_shortable) or (target_y < 0 and not b.y_shortable):
+                    reject_reason='short_unavailable'
+                if config.lot_x is not None:
+                    target_x=trunc(target_x/config.lot_x)*config.lot_x
+                if config.lot_y is not None:
+                    target_y=trunc(target_y/config.lot_y)*config.lot_y
+                if not reject_reason and ((config.lot_x is not None and target_x == 0) or (config.lot_y is not None and target_y == 0)):
+                    reject_reason='below_board_lot'
+                if reject_reason:
+                    target_x,target_y=qx,qy
+                    new_state=state
             dx,dy=target_x-qx,target_y-qy
             turnover=abs(dx*b.x)+abs(dy*b.y)
             fee=turnover*costs.rate
@@ -116,7 +136,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             state=new_state
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow})
+        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow,'reject_reason':reject_reason})
         spread.append(signal_value(b))
         previous=b
     return rows

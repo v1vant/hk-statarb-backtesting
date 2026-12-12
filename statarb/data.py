@@ -7,7 +7,13 @@ def read_csv(path):
     with open(path, newline='', encoding='utf-8-sig') as f:
         reader=csv.DictReader(f)
         if not {'date','x','y'}.issubset(reader.fieldnames or []): raise ValueError('CSV requires date,x,y columns')
-        bars=[Bar(r['date'],float(r['x']),float(r['y'])) for r in reader]
+        def flag(row, name):
+            if name not in row: return True
+            value = row[name].strip().lower()
+            if value not in ('true', 'false', '1', '0'):
+                raise ValueError(f'{name} must be true, false, 1, or 0')
+            return value in ('true', '1')
+        bars=[Bar(r['date'],float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable')) for r in reader]
     validate(bars)
     return bars
 

@@ -23,12 +23,13 @@ def adjust_bh(pvalues):
     return adjusted
 
 
-def read_formation(path, end):
-    """Read complete observations through an inclusive date, never future prices."""
-    try:
-        if date.fromisoformat(end).isoformat() != end: raise ValueError
-    except ValueError:
-        raise ValueError('end must be ISO YYYY-MM-DD') from None
+def read_universe(path, end=None):
+    """Read a complete synchronized universe, optionally through an inclusive date."""
+    if end is not None:
+        try:
+            if date.fromisoformat(end).isoformat() != end: raise ValueError
+        except ValueError:
+            raise ValueError('end must be ISO YYYY-MM-DD') from None
     with open(path, newline='', encoding='utf-8-sig') as stream:
         reader = csv.DictReader(stream)
         columns = reader.fieldnames or []
@@ -43,12 +44,18 @@ def read_formation(path, end):
                 raise ValueError('dates must be ISO YYYY-MM-DD') from None
             if day <= last: raise ValueError('dates must be strictly increasing')
             last = day
-            if day > end: break
+            if end is not None and day > end: break
             try: values = [float(row[name]) for name in names]
             except (ValueError, TypeError): raise ValueError(f'missing or invalid price on {day}') from None
             if any(not math.isfinite(v) or v <= 0 for v in values):
                 raise ValueError(f'prices must be positive and finite on {day}')
             rows.append((day, values))
+    if len(rows) < 3: raise ValueError('at least three observations required')
+    return names, rows
+
+
+def read_formation(path, end):
+    names, rows = read_universe(path, end)
     if len(rows) < 20: raise ValueError('at least 20 formation observations required')
     return names, rows
 
