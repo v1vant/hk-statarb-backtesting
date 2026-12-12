@@ -8,12 +8,13 @@ import hashlib
 from pathlib import Path
 from dataclasses import asdict, replace
 from .core import Bar, Config, Costs, backtest, metrics
+from .bootstrap import file_hash
 from .screen import read_universe, screen
-from .fees import read_schedule
+from .fees import TaxSchedule, read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
@@ -34,7 +35,13 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         raise ValueError('max_q must be between 0 and 1')
     if len(observations) - formation < 3:
         raise ValueError('not enough observations after formation')
-    costs.validate_date(observations[formation][0])
+    if symbol_fees is None:
+        costs.validate_date(observations[formation][0])
+    else:
+        if costs.tax_schedule is not None:
+            raise ValueError('symbol schedules cannot be combined with a common fee schedule')
+        if set(symbol_fees)!=set(names) or any(not isinstance(s,TaxSchedule) for s in symbol_fees.values()):
+            raise ValueError('symbol fee schedules must cover exactly the input symbols')
     # Validate direct callers too. Missing values are explicit, never filled.
     if any(len(values) != len(names) for _, values in observations):
         raise ValueError('every observation must have one price per name')
@@ -84,6 +91,13 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         fold_id = len(folds) + 1
         if selected:
             ix, iy = names.index(selected['x']), names.index(selected['y'])
+            fold_costs=costs
+            if symbol_fees is not None:
+                fold_costs=replace(costs,x_tax_schedule=symbol_fees[selected['x']],y_tax_schedule=symbol_fees[selected['y']])
+                try:
+                    fold_costs.validate_date(test[0][0])
+                except ValueError as exc:
+                    raise ValueError(f'fee schedule for selected pair {selected["x"]}/{selected["y"]} in fold {fold_id}: {exc}') from exc
             # Do not substitute another pair using knowledge of missing future prices.
             # Abort instead of inventing a mark, fill, or liquidation.
             for day,values in test:
@@ -108,7 +122,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                                           x_recall=x.recall or False,y_recall=y.recall or False))
                 return result
             result = backtest(pair(test), selected['alpha'], selected['beta'],
-                              replace(config, initial_cash=cash), costs, pair(train), liquidate=True)
+                              replace(config, initial_cash=cash), fold_costs, pair(train), liquidate=True)
         else:
             result = [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None, 'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
                        'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0, 'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
@@ -118,6 +132,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],
                       'test_start':test[0][0], 'test_end':test[-1][0],
                       'eligible_symbols':included, 'excluded_symbols':excluded, 'selected':selected, 'candidates':candidates,
+                      'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                       'metrics':metrics(result,cash,config.periods_per_year)})
         cash=result[-1]['equity']
         start=end
@@ -143,6 +158,7 @@ def main():
     parser.add_argument('--commission-bps',type=float,default=3.)
     parser.add_argument('--tax-bps',type=float,default=10.85)
     parser.add_argument('--fee-schedule',help='CSV of effective_date,buy_bps,sell_bps; replaces --tax-bps')
+    parser.add_argument('--symbol-fees',help='CSV symbol,effective_date,buy_bps,sell_bps; overrides common flat tax')
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--lot-x',type=int,help='board lot for selected x, constant across universe')
     parser.add_argument('--lot-y',type=int,help='board lot for selected y, constant across universe')
@@ -151,7 +167,9 @@ def main():
     parser.add_argument('--report',default='universe-report.json')
     args=parser.parse_args()
     try:
-        inputs=[args.csv] + ([args.fee_schedule] if args.fee_schedule else []) + ([args.metadata] if args.metadata else [])
+        if args.symbol_fees and args.fee_schedule:
+            raise ValueError('--symbol-fees and --fee-schedule cannot be combined')
+        inputs=[args.csv] + ([args.fee_schedule] if args.fee_schedule else []) + ([args.symbol_fees] if args.symbol_fees else []) + ([args.metadata] if args.metadata else [])
         paths=[Path(path).resolve() for path in (*inputs,args.output,args.report)]
         if len(set(paths)) != len(paths):
             raise ValueError('input, output, and report paths must be different')
@@ -164,14 +182,19 @@ def main():
         config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
-        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing)
+        symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
+        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees)
         metadata_digest=None
         if args.metadata:
             with open(args.metadata,'rb') as source:
                 metadata_digest=hashlib.sha256(source.read()).hexdigest()
         report={'input_path':str(paths[0]),'input_sha256':digest.hexdigest(),
                 'metadata_path':str(Path(args.metadata).resolve()) if args.metadata else None,'metadata_sha256':metadata_digest,
+                'symbol_fees_path':str(Path(args.symbol_fees).resolve()) if args.symbol_fees else None,
+                'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
+                'symbol_fee_schedules':{name:asdict(symbol_fees[name]) for name in names} if symbol_fees is not None else None,
                 'config':asdict(config),'costs':asdict(costs),
+                'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                 'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,
                 'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}

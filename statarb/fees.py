@@ -53,3 +53,24 @@ def read_schedule(path):
         except (TypeError,ValueError) as exc:
             raise ValueError(f'invalid fee schedule: {exc}') from exc
     return TaxSchedule(tuple(rates))
+
+
+def read_symbol_schedules(path):
+    """Read symbol,effective_date,buy_bps,sell_bps; dates increase per symbol."""
+    grouped={}
+    with open(path,newline='',encoding='utf-8-sig') as stream:
+        reader=csv.DictReader(stream)
+        fields=reader.fieldnames or []
+        if not {'symbol','effective_date','buy_bps','sell_bps'}.issubset(fields) or len(fields)!=len(set(fields)):
+            raise ValueError('symbol fee schedule requires unique symbol,effective_date,buy_bps,sell_bps columns')
+        for row in reader:
+            if None in row: raise ValueError('extra values in symbol fee schedule')
+            symbol=row['symbol']
+            if not symbol or symbol!=symbol.strip(): raise ValueError('invalid fee schedule symbol')
+            try:
+                rate=TaxRate(row['effective_date'],float(row['buy_bps']),float(row['sell_bps']))
+            except (TypeError,ValueError) as exc:
+                raise ValueError(f'invalid fee schedule for {symbol}: {exc}') from exc
+            grouped.setdefault(symbol,[]).append(rate)
+    if not grouped: raise ValueError('symbol fee schedule is empty')
+    return {symbol:TaxSchedule(tuple(rates)) for symbol,rates in grouped.items()}

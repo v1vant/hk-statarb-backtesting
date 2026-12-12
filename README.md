@@ -257,7 +257,7 @@ effective_date,buy_bps,sell_bps
 
 These sample numbers are hypothetical, not a market fee schedule. Use `--fee-schedule examples/hk_equity_fees_2023_illustrative.csv` for an **illustrative** Hong Kong ordinary-equity approximation beginning 1 January 2023. It combines stamp duty, the SFC and AFRC levies, and exchange trading fee at 13.85 bps per side until 16 November 2023 and 10.85 bps per side from 17 November 2023. The [HKEX circular](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2023/ce_SEHK_CT_158_2023.pdf) confirms the stamp-duty reduction; the [HKEX transaction schedule](https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction?sc_lang=en) describes levies and fees. Verify the instrument, period, exemptions and current rules before use. This example omits clearing, fee rounding, minimums and brokerage, and does not cover dates before 2023. Do not apply it blindly to ETFs or other exempt instruments.
 
-For preselected pairs, `--fee-schedule-x` and `--fee-schedule-y` independently override the common `--fee-schedule` (or flat `--tax-bps`) for their respective legs. Each file uses the same date/buy/sell format and must cover the first test date. The pair command and cost-sensitivity command support these overrides; the universe command deliberately does not, because the symbols occupying x and y can change each fold. It still needs a common schedule suitable for every selected instrument.
+For preselected pairs, `--fee-schedule-x` and `--fee-schedule-y` independently override the common `--fee-schedule` (or flat `--tax-bps`) for their respective legs. Each file uses the same date/buy/sell format and must cover the first test date. The pair command and cost-sensitivity command support these fixed-leg overrides. The universe command instead supports the symbol-keyed schedules described below, because the instruments occupying x and y can change each fold.
 
 For example, `examples/hk_etf_fees_2023_illustrative.csv` contains 0.85 bps per side from 1 January 2023 for the exchange fee and SFC/AFRC levies, without stamp duty. The [Inland Revenue Department](https://www.ird.gov.hk/eng/faq/ETFs.htm) describes the stamp-duty waiver for qualifying ETFs, while [HKEX](https://www.hkex.com.hk/products/securities/exchange-traded-products/investors?sc_lang=en) notes that other transaction and settlement charges apply. This is an approximation, not a universal fee schedule: confirm eligibility, historical dates, exemptions, clearing, rounding and broker charges for the specific instrument and account. The last rate in either illustrative file continues indefinitely until replaced.
 
@@ -267,6 +267,21 @@ python3 -m statarb --csv pair.csv --fee-schedule-x examples/hk_equity_fees_2023_
 ```
 
 These example schedules require test dates beginning in 2023 or later. They apply only the stated proportional tax and exchange-charge approximations; commission and slippage remain additional common assumptions. Every test date must be covered by its applicable leg schedule.
+
+#### Symbol-keyed fees for universe selection
+
+For a changing universe, pass `--symbol-fees symbol-fees.csv` to `statarb.universe`. The file has the following format; `EQUITY` and `ETF` are placeholders that must exactly match the price-file column names:
+
+```csv
+symbol,effective_date,buy_bps,sell_bps
+EQUITY,2023-01-01,13.85,13.85
+EQUITY,2023-11-17,10.85,10.85
+ETF,2023-01-01,0.85,0.85
+```
+
+Dates must be strictly increasing **within each symbol**. Every input symbol must have a schedule, with no extra symbols; no missing mapping is filled from a default. Each fold first selects its pair using formation data, then applies each selected symbol's schedule to its own buys and sells. If either selected schedule does not cover the first test day, the run fails rather than selecting a different pair using future fee information. An unused symbol's schedule may begin later, but will fail if that symbol is selected before coverage begins. The last rate continues indefinitely until replaced.
+
+`--symbol-fees` cannot be combined with the common `--fee-schedule`. It overrides `--tax-bps`; commission and slippage remain common additional costs. The report includes the fee policy, all input schedules and a hash of the fee file. Verify each schedule for the instrument, date, exemptions and account; the example rates are approximations and do not include fee rounding, clearing or brokerage.
 
 Results include daily buy and sell notionals, `tax_x`, `tax_y`, their sum `tax`, and `execution_cost` (commission plus slippage). The sum of those cost components is `fees`; borrow remains separate. Backtests keep the rate in effect on the fill date, including scheduled fold-end liquidation.
 
