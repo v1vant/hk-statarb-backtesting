@@ -309,6 +309,11 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             cash -= dx*fill_x+dy*fill_y+fee
             qx,qy=target_x,target_y
             state=new_state
+            # Fill-time equity must remain positive before any subsequent
+            # intraday close movement can change the marked account value.
+            equity_after_fill=equity_before_trade-fee
+            if not isfinite(equity_after_fill): raise ValueError(f'non-finite equity on {b.date} after fill')
+            if equity_after_fill <= 0: raise InsolvencyError(b.date, 'after_fill', equity_after_fill)
         if old_state == 0 and state != 0:
             entered_at=index
             cooldown_remaining=0

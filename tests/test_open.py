@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from statarb import Bar, Config, Costs, backtest
+from statarb.core import InsolvencyError
 from statarb.data import read_csv, synthetic
 from statarb.trades import trade_ledger
 from statarb.universe import walk_forward_universe
@@ -48,6 +49,16 @@ class OpenFillTests(unittest.TestCase):
         self.assertAlmostEqual(result[0]['qy'],-1000/23)
         self.assertAlmostEqual(result[0]['turnover'],1000/23*36)
         self.assertAlmostEqual(result[0]['equity'],1000)
+
+    def test_insolvency_at_open_is_not_hidden_by_later_recovery(self):
+        # At the open, transaction costs exceed all capital; a favorable close
+        # would otherwise make the end-of-day mark positive again.
+        bars=[replace(self.test[0],x=100,y=1), self.test[1], self.test[2]]
+        with self.assertRaises(InsolvencyError) as context:
+            backtest(bars,0,1,self.config,Costs(commission_bps=20000),self.history)
+        self.assertEqual(context.exception.stage,'after_fill')
+        self.assertEqual(context.exception.day,'2020-01-06')
+        self.assertLess(context.exception.equity,0)
 
     def test_split_adjusts_prior_close_sizing_and_existing_positions(self):
         split=[Bar('2020-01-06',5,13,x_open=5,y_open=13,x_split=2),
