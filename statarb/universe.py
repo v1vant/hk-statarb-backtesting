@@ -24,8 +24,6 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     and positions are closed at the selected fill on the final bar. A final tail shorter
     than three bars is explicitly reported, not tested.
     """
-    if config.max_volume_fraction is not None:
-        raise ValueError('volume entry constraint is supported only for fixed pairs')
     if (config.fill_at == 'open') != (open_observations is not None):
         raise ValueError('open fills require open observations; omit them for close fills')
     if costs.x_tax_schedule is not None or costs.y_tax_schedule is not None:
@@ -80,6 +78,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         expected={(day,name) for day,_ in observations for name in names}
         if set(metadata) != expected or any(not isinstance(item,SymbolDay) for item in metadata.values()):
             raise ValueError('metadata must cover every date and symbol exactly once')
+    if config.max_volume_fraction is not None and (metadata is None or any(item.volume is None for item in metadata.values())):
+        raise ValueError('volume constraint requires complete per-symbol volume metadata')
     rows, folds, cash, start = [], [], config.initial_cash, formation
     while len(observations) - start >= 3:
         end = min(start + test_size, len(observations))
@@ -145,6 +145,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                                           x_borrow_limit=x.borrow_limit,y_borrow_limit=y.borrow_limit,
                                           x_borrow_bps=x.borrow_bps,y_borrow_bps=y.borrow_bps,
                                           x_recall=x.recall or False,y_recall=y.recall or False,
+                                          x_volume=x.volume,y_volume=y.volume,
                                           x_open=x_open,y_open=y_open))
                 return result
             result = backtest(pair(test), selected['alpha'], selected['beta'],
@@ -192,6 +193,7 @@ def main():
     parser.add_argument('--lot-x',type=int,help='board lot for selected x, constant across universe')
     parser.add_argument('--lot-y',type=int,help='board lot for selected y, constant across universe')
     parser.add_argument('--borrow-bps',type=float,default=300.)
+    parser.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     parser.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     parser.add_argument('--output',default='universe-results.csv')
     parser.add_argument('--report',default='universe-report.json')
@@ -215,7 +217,7 @@ def main():
         with open(args.csv,'rb') as source:
             for chunk in iter(lambda: source.read(1024*1024),b''):
                 digest.update(chunk)
-        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count)
+        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None

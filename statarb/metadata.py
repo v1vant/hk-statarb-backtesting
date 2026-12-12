@@ -15,6 +15,7 @@ class SymbolDay:
     borrow_limit: float | None = None
     borrow_bps: float | None = None
     recall: bool | None = None
+    volume: float | None = None
 
     def __post_init__(self):
         if type(self.eligible) is not bool or type(self.shortable) is not bool:
@@ -25,6 +26,8 @@ class SymbolDay:
             raise ValueError('dividend must be nonnegative and split positive, both finite')
         if any(v is not None and (not isfinite(v) or v < 0) for v in (self.borrow_limit,self.borrow_bps)):
             raise ValueError('borrow limit and rate must be finite and nonnegative')
+        if self.volume is not None and (not isfinite(self.volume) or self.volume < 0):
+            raise ValueError('volume must be finite and nonnegative')
         if self.recall is not None and type(self.recall) is not bool:
             raise ValueError('recall must be a boolean or None')
 
@@ -63,7 +66,8 @@ def read_metadata(path, names, observations, end_date=None):
                 records[key]=SymbolDay(flag('eligible'),flag('shortable'),int(row['lot']),float(row['dividend']),float(row['split']),
                                        float(row['borrow_limit']) if 'borrow_limit' in row else None,
                                        float(row['borrow_bps']) if 'borrow_bps' in row else None,
-                                       flag('recall') if 'recall' in row else None)
+                                       flag('recall') if 'recall' in row else None,
+                                       float(row['volume']) if 'volume' in row else None)
             except (TypeError,ValueError) as exc:
                 raise ValueError(f'invalid metadata for {day}, {symbol}: {exc}') from exc
     if len(records) != len(valid_dates)*len(valid_names):

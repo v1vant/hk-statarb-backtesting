@@ -50,7 +50,7 @@ class VolumeLimitTests(unittest.TestCase):
             with self.assertRaises(ValueError): replace(self.cfg,max_volume_fraction=fraction)
         with self.assertRaises(ValueError): backtest([replace(self.bars[0],x_volume=-1),*self.bars[1:]],0,1,self.cfg,Costs(),self.history)
         data=[(b.date,[b.x,b.y]) for b in synthetic(30)]
-        with self.assertRaisesRegex(ValueError,'only for fixed pairs'):
+        with self.assertRaisesRegex(ValueError,'complete per-symbol volume metadata'):
             walk_forward_universe(['X','Y'],data,20,5,self.cfg,Costs())
 
     def test_cli_reads_volume_and_records_constraint(self):

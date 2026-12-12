@@ -48,7 +48,8 @@ def read_long(path, require_metadata=False):
                     meta=SymbolDay(flag('eligible'),flag('shortable'),int(row['lot']),float(row['dividend']),float(row['split']),
                                    float(row['borrow_limit']) if 'borrow_limit' in columns else None,
                                    float(row['borrow_bps']) if 'borrow_bps' in columns else None,
-                                   flag('recall') if 'recall' in columns else None)
+                                   flag('recall') if 'recall' in columns else None,
+                                   float(row['volume']) if 'volume' in columns else None)
                 except (TypeError,ValueError) as exc:
                     raise ValueError(f'invalid metadata on line {line}: {exc}') from exc
             records[key]=(value,meta)
@@ -80,10 +81,11 @@ def convert(days,symbols,records,allow_missing=False,require_metadata=False):
                 if m.borrow_limit is not None: item['borrow_limit']=m.borrow_limit
                 if m.borrow_bps is not None: item['borrow_bps']=m.borrow_bps
                 if m.recall is not None: item['recall']=int(m.recall)
+                if m.volume is not None: item['volume']=m.volume
                 metadata.append(item)
         prices.append(price_row)
     if metadata and any(item.keys()!=metadata[0].keys() for item in metadata):
-        raise ValueError('optional borrow metadata must be complete for every date and symbol')
+        raise ValueError('optional metadata must be complete for every date and symbol')
     return prices,metadata,missing
 
 
