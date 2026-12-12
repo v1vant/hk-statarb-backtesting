@@ -162,7 +162,19 @@ By default this uses synthetic data; supply `--csv pair.csv` and, if appropriate
 
 Each scenario is a **full rerun**, including position sizing, lot rounding, fees, borrow, fold-end liquidation and any rejected orders. Signals may lead to different executed positions when costs affect available equity or lot sizes, so results need not vary monotonically. Scenarios where equity becomes nonpositive are reported as `insolvent` with the simulated date and stage; they have no completed performance statistics. The model stops at insolvency before a fill, immediately after fill costs, or at the closing mark; with open fills, a subsequent intraday price recovery cannot erase insolvency immediately after the open. It does not simulate margin calls, liquidation mechanics or losses beyond that point.
 
-The grid is descriptive and covers only a preselected pair, not automated universe selection. It does not estimate real market impact, borrow availability, changing spreads or strategy-selection bias. Choose the grid before evaluating a separate holdout; using the holdout to tune assumptions consumes it.
+The fixed-pair grid is descriptive and covers only a preselected pair, not automated universe selection. It does not estimate real market impact, borrow availability, changing spreads or strategy-selection bias. Choose the grid before evaluating a separate holdout; using the holdout to tune assumptions consumes it.
+
+For universe selection, `statarb.universe_sensitivity` also varies initial capital:
+
+```bash
+python3 -m statarb.universe_sensitivity --csv /tmp/wide.csv --screen-method distance \
+  --max-distance 0.01 --capital-scales 0.1 1 10 --fee-scales 1 2 --borrow-scales 1 2 \
+  --output /tmp/universe-sensitivity.json
+```
+
+Each scenario is a full universe backtest, with its own position sizing, capital, fees, borrow, volume checks and fold results. Capital scales multiply the configured initial cash; fee scales multiply commission, slippage, impact and common or symbol-specific fee schedules; borrow scales multiply flat and supplied symbol borrow rates. Identical formation screens are reused across scenarios, but trading is rerun. The report records each configuration, fold, trade summary and insolvency; up to 100 distinct combinations are allowed. Metadata, opens, cutoff and the usual universe execution constraints are supported. Positive impact requires complete volume metadata and fails when an executed leg has zero prior volume.
+
+This is a sensitivity analysis, not an estimate of market capacity or live execution. Larger capital can change trades through lot rounding, volume limits and costs. Results need not vary monotonically; select assumptions and grid before examining the holdout. It does not perform nested strategy selection.
 
 ### Bootstrap a backtest or paired comparison
 
