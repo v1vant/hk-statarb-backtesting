@@ -2,6 +2,20 @@
 
 A small, dependency-free Python 3.10+ daily backtesting framework for researching pairs trading. It defaults to approximate Hong Kong equity costs, but accepts data and cost assumptions for other markets. It is a research prototype, not an automated order router or a production trading system.
 
+## Installation
+
+From the repository root, create a virtual environment and install the local package:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+# Optional cointegration and statistical research tools:
+python -m pip install '.[research]'
+```
+
+After installation, `statarb --output results.csv` and `python -m statarb.screen --help` work outside the checkout as well. Use `python -m pip install -e '.[research]'` for an editable development installation. The examples, tests and research notes remain in the checkout; packaged execution does not bundle market data. On Windows, activate the environment using its platform-specific activation script.
+
 ## Quick start
 
 ```bash

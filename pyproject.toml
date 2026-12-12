@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hk-statarb-research"
+version = "0.1.0"
+description = "Daily-bar statistical arbitrage research framework"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+research = ["statsmodels>=0.14,<0.15"]
+
+[project.scripts]
+statarb = "statarb.__main__:cli"
+
+[tool.setuptools]
+packages = ["statarb"]

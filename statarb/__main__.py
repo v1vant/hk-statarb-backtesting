@@ -75,9 +75,12 @@ def main():
         with open(a.report,'w',encoding='utf-8') as stream:
             json.dump(report,stream,indent=2,allow_nan=False); stream.write('\n')
     print(json.dumps(summary,indent=2,allow_nan=False))
-if __name__=='__main__':
+def cli():
     try:
         main()
     except (OSError, ValueError) as exc:
         print(f'error: {exc}', file=sys.stderr)
         sys.exit(2)
+
+
+if __name__=='__main__': cli()

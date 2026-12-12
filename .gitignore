@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 results.csv
+build/
+dist/
+*.egg-info/
