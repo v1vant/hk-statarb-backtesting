@@ -24,8 +24,11 @@ class SignalLagTests(unittest.TestCase):
             base=backtest(self.test,0,1,replace(self.cfg,fill_at=fill),Costs(),self.history)
             delayed=backtest(self.test,0,1,replace(self.cfg,fill_at=fill,signal_lag=2),Costs(),self.history)
             self.assertEqual(base[0]['state'],-1)
+            self.assertEqual(base[0]['signal_date'],'2020-01-03')
             self.assertEqual(delayed[0]['state'],0)
             self.assertIsNone(delayed[0]['z'])
+            self.assertEqual(delayed[0]['signal_date'],'')
+            self.assertEqual(delayed[1]['signal_date'],'2020-01-03')
             self.assertEqual(delayed[1]['z'],base[0]['z'])
             self.assertEqual(delayed[1]['state'],-1)
             self.assertEqual(delayed[1]['sizing_date'],'2020-01-06')
@@ -44,7 +47,7 @@ class SignalLagTests(unittest.TestCase):
         for fold in folds:
             foldrows=[r for r in rows if r['fold']==fold['fold']]
             self.assertEqual([r['state'] for r in foldrows[:2]],[0,0])
-            self.assertTrue(all(r['z'] is None for r in foldrows[:2]))
+            self.assertTrue(all(r['z'] is None and r['signal_date']=='' for r in foldrows[:2]))
 
     def test_candidate_override_and_cli_report(self):
         spec={'id':'delay','strategy':'spread','signal_mode':'reversion','lookback':3,

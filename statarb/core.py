@@ -172,7 +172,7 @@ def flat_rows(dates, cash):
     """Daily all-cash rows, used when a fold has no selected strategy or pair."""
     return [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None,
              'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None,
-             'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0, 'state':0, 'z':None,
+             'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0, 'state':0, 'z':None, 'signal_date':'',
              'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0,
              'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0,
              'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0,
@@ -255,8 +255,10 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             if scale > 1e-12: computed_z=(window[-1]-center)/scale
         # The model is fixed at the start of this run. Only signals generated
         # after that point enter the queue, avoiding a retrospective model fit.
-        signal_queue.append(computed_z)
-        z=signal_queue[-config.signal_lag] if len(signal_queue)>=config.signal_lag else None
+        source=previous if previous is not None else (history[-1] if history else None)
+        computed_date=source.date if computed_z is not None and source is not None else ''
+        signal_queue.append((computed_z,computed_date))
+        z,signal_date=signal_queue[-config.signal_lag] if len(signal_queue)>=config.signal_lag else (None,'')
         old_state=state
         new_state=state
         exit_reason=''
@@ -366,7 +368,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         equity=cash+qx*b.x+qy*b.y
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
         if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
