@@ -18,8 +18,9 @@ from .metadata import SymbolDay, read_metadata
 
 def _validate_universe_inputs(names, observations, formation, test_size, config, costs, max_q,
                               metadata, allow_missing, symbol_fees, open_observations, fdr_method,
-                              screen_method, max_distance):
+                              screen_method, max_distance, same_group=False):
     """Validate shared universe inputs and return opens keyed by date."""
+    if type(same_group) is not bool: raise ValueError('same_group must be a boolean')
     if (config.fill_at == 'open') != (open_observations is not None):
         raise ValueError('open fills require open observations; omit them for close fills')
     if costs.x_tax_schedule is not None or costs.y_tax_schedule is not None:
@@ -78,12 +79,14 @@ def _validate_universe_inputs(names, observations, formation, test_size, config,
         expected={(day,name) for day,_ in observations for name in names}
         if set(metadata) != expected or any(not isinstance(item,SymbolDay) for item in metadata.values()):
             raise ValueError('metadata must cover every date and symbol exactly once')
+    if same_group and (metadata is None or any(item.group is None for item in metadata.values())):
+        raise ValueError('same-group screening requires complete per-symbol group metadata')
     if (config.max_volume_fraction is not None or costs.impact_bps_at_full_volume) and (metadata is None or any(item.volume is None for item in metadata.values())):
         raise ValueError('volume constraint or impact requires complete per-symbol volume metadata')
     return opens_by_date
 
 
-def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, max_distance, _screen_cache=None):
+def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, max_distance, _screen_cache=None, same_group=False):
     """Screen formation data and return eligible candidates in deterministic order."""
     # Missingness and membership are assessed only on the formation window.
     included=[]
@@ -93,9 +96,14 @@ def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, 
         if any(values[ix] is None for _,values in train): reasons.append('missing_formation_price')
         if metadata is not None and any(not metadata[(day,name)].eligible for day,_ in train):
             reasons.append('ineligible_in_formation')
+        if same_group and len({metadata[(day,name)].group for day,_ in train})!=1:
+            reasons.append('group_changed_in_formation')
         if reasons: excluded[name]=reasons
         else: included.append(name)
-    if len(included) >= 2:
+    allowed_pairs=(tuple((x,y) for x,y in combinations(included,2)
+                         if metadata[(train[-1][0],x)].group==metadata[(train[-1][0],y)].group)
+                   if same_group else None)
+    if len(included) >= 2 and (allowed_pairs is None or allowed_pairs):
         indices=[names.index(name) for name in included]
         factors=[1.0]*len(indices)
         screen_train=[]
@@ -105,11 +113,15 @@ def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, 
             screen_train.append((day,[values[idx]*factors[j] for j,idx in enumerate(indices)]))
         # Private, run-local cache used by nested selection. The complete
         # formation input (including split adjustments) is part of the key.
-        key=(screen_method,tuple(included),tuple((day,tuple(values)) for day,values in screen_train)) if _screen_cache is not None else None
+        key=(screen_method,tuple(included),allowed_pairs,tuple((day,tuple(values)) for day,values in screen_train)) if _screen_cache is not None else None
         if _screen_cache is not None and key in _screen_cache:
             candidates=deepcopy(_screen_cache[key])
         else:
-            candidates=screen(included, screen_train) if screen_method=='cointegration' else distance_screen(included, screen_train)
+            if allowed_pairs is None:
+                candidates=screen(included,screen_train) if screen_method=='cointegration' else distance_screen(included,screen_train)
+            else:
+                candidates=(screen(included,screen_train,allowed_pairs=allowed_pairs) if screen_method=='cointegration'
+                            else distance_screen(included,screen_train,allowed_pairs=allowed_pairs))
             if _screen_cache is not None: _screen_cache[key]=deepcopy(candidates)
     else:
         candidates = []
@@ -163,7 +175,7 @@ def _backtest_selected(selected, names, train, test, config, costs, metadata, sy
                       config, fold_costs, pair(train), liquidate=True)
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, _screen_cache=None):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, same_group=False, _screen_cache=None):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
@@ -174,13 +186,13 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     """
     opens_by_date=_validate_universe_inputs(names,observations,formation,test_size,config,costs,max_q,
                                            metadata,allow_missing,symbol_fees,open_observations,
-                                           fdr_method,screen_method,max_distance)
+                                           fdr_method,screen_method,max_distance,same_group)
     rows, folds, cash, start = [], [], config.initial_cash, formation
     while len(observations) - start >= 3:
         end = min(start + test_size, len(observations))
         train, test = observations[start-formation:start], observations[start:end]
         included,excluded,candidates,eligible=_screen_formation(
-            names,train,metadata,screen_method,fdr_method,max_q,max_distance,_screen_cache)
+            names,train,metadata,screen_method,fdr_method,max_q,max_distance,_screen_cache,same_group)
         selected = eligible[0] if eligible else None
         fold_id = len(folds) + 1
         if selected:
@@ -193,7 +205,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],
                       'test_start':test[0][0], 'test_end':test[-1][0],
                       'eligible_symbols':included, 'excluded_symbols':excluded, 'selected':selected, 'candidates':candidates,
-                      'screen_method':screen_method,'fdr_method':fdr_method if screen_method=='cointegration' else None,
+                      'same_group':same_group,'screen_method':screen_method,'fdr_method':fdr_method if screen_method=='cointegration' else None,
                       'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                       'metrics':metrics(result,cash,config.periods_per_year)})
         cash=result[-1]['equity']
@@ -206,6 +218,7 @@ def main():
     parser.add_argument('--csv',required=True,help='wide CSV: date followed by synchronized prices')
     parser.add_argument('--opens',help='wide open-price CSV with the same dates and symbol columns')
     parser.add_argument('--metadata',help='complete per-date, per-symbol metadata CSV')
+    parser.add_argument('--same-group',action='store_true',help='screen pairs only within stable formation-period metadata groups')
     parser.add_argument('--allow-missing',action='store_true',help='allow blank prices; selected-pair test gaps abort the run')
     parser.add_argument('--end-date',help='inclusive ISO evaluation cutoff; later price and metadata values ignored')
     parser.add_argument('--formation',type=int,default=200)
@@ -264,7 +277,7 @@ def main():
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule,impact_bps_at_full_volume=args.impact_bps)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
-        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method,args.screen_method,args.max_distance)
+        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method,args.screen_method,args.max_distance,same_group=args.same_group)
         metadata_digest=None
         if args.metadata:
             with open(args.metadata,'rb') as source:
@@ -279,7 +292,7 @@ def main():
                 'config':asdict(config),'costs':asdict(costs),
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                 'end_date':args.end_date,'input_start':data[0][0],'input_end':data[-1][0],
-                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'screen_method':args.screen_method,'max_q':args.max_q if args.screen_method=='cointegration' else None,
+                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'same_group':args.same_group,'screen_method':args.screen_method,'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
                 'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),

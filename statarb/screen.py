@@ -76,15 +76,26 @@ def read_formation(path, end):
     return names, rows
 
 
-def screen(names, rows, *, sort_by='bh'):
+def _pair_indices(names, allowed_pairs):
+    pairs=list(itertools.combinations(range(len(names)),2))
+    if allowed_pairs is None: return pairs
+    allowed=set(allowed_pairs)
+    valid={(names[ix],names[iy]) for ix,iy in pairs}
+    if not allowed.issubset(valid): raise ValueError('allowed pairs must follow unique input column order')
+    return [(ix,iy) for ix,iy in pairs if (names[ix],names[iy]) in allowed]
+
+
+def screen(names, rows, *, sort_by='bh', allowed_pairs=None):
     """Test y on x in column order; errors count as p=1 for both corrections."""
     if sort_by not in ('bh','by'): raise ValueError('sort_by must be bh or by')
+    indices=_pair_indices(names,allowed_pairs)
+    if not indices: return []
     try:
         from statsmodels.tsa.stattools import coint
     except ImportError:
         raise RuntimeError('install optional screening dependencies: pip install -r requirements-research.txt') from None
     results = []
-    for ix, iy in itertools.combinations(range(len(names)), 2):
+    for ix, iy in indices:
         bars = [Bar(day, values[ix], values[iy]) for day, values in rows]
         result = {'x': names[ix], 'y': names[iy], 'observations': len(bars),
                   'alpha': None, 'beta': None, 'p_value': 1.0, 'status': 'ok'}
@@ -104,14 +115,14 @@ def screen(names, rows, *, sort_by='bh'):
     return sorted(results, key=lambda r: r['p_adjusted_'+sort_by])
 
 
-def distance_screen(names, rows):
+def distance_screen(names, rows, *, allowed_pairs=None):
     """Rank formation pairs by mean squared difference of normalized prices.
 
     A positive OLS hedge is checked separately by the caller. No p-values or
     significance claims are produced by this descriptive distance.
     """
     results=[]
-    for ix,iy in itertools.combinations(range(len(names)),2):
+    for ix,iy in _pair_indices(names,allowed_pairs):
         bars=[Bar(day,values[ix],values[iy]) for day,values in rows]
         result={'x':names[ix],'y':names[iy],'observations':len(bars),
                 'alpha':None,'beta':None,'distance':None,'status':'ok'}

@@ -34,7 +34,7 @@ def _scale_symbol_fees(schedules, multiplier):
 def universe_sensitivity(names, observations, formation, test_size, config, base_costs,
                          capital_scales, fee_scales, borrow_scales, *, max_q=.05, metadata=None,
                          allow_missing=False, symbol_fees=None, open_observations=None,
-                         fdr_method='bh', screen_method='cointegration', max_distance=.01):
+                         fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False):
     """Run a predeclared grid; screen only on formation data and preserve insolvencies."""
     _scales(capital_scales,'capital_scales',positive=True)
     _scales(fee_scales,'fee_scales'); _scales(borrow_scales,'borrow_scales')
@@ -53,7 +53,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
         try:
             rows,folds,tail=walk_forward_universe(names,observations,formation,test_size,scenario_config,costs,max_q,
                                                   metadata,allow_missing,fees,open_observations,fdr_method,
-                                                  screen_method,max_distance,_screen_cache=cache)
+                                                  screen_method,max_distance,same_group=same_group,_screen_cache=cache)
             result.update(status='ok',metrics=metrics(rows,scenario_config.initial_cash,config.periods_per_year),
                           trades=summarize(trade_ledger(rows)),folds=folds,untested_tail_bars=tail)
         except InsolvencyError as exc:
@@ -64,7 +64,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
             'max_q':max_q if screen_method=='cointegration' else None,
             'fdr_method':fdr_method if screen_method=='cointegration' else None,
             'max_distance':max_distance if screen_method=='distance' else None,
-            'allow_missing':allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
+            'same_group':same_group,'allow_missing':allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
             'base_symbol_fees':{name:asdict(schedule) for name,schedule in symbol_fees.items()} if symbol_fees is not None else None,
             'input_start':observations[0][0],'input_end':observations[-1][0],
             'scenario_count':len(scenarios),'scenarios':scenarios}
@@ -74,6 +74,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--csv',required=True,help='wide date,symbol price CSV')
     p.add_argument('--metadata'); p.add_argument('--opens'); p.add_argument('--end-date')
+    p.add_argument('--same-group',action='store_true',help='screen only within stable formation groups')
     p.add_argument('--allow-missing',action='store_true')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
@@ -120,7 +121,7 @@ def main():
         report=universe_sensitivity(names,data,args.formation,args.test_size,config,costs,args.capital_scales,args.fee_scales,
                                     args.borrow_scales,max_q=args.max_q,metadata=metadata,allow_missing=args.allow_missing,
                                     symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
-                                    screen_method=args.screen_method,max_distance=args.max_distance)
+                                    screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group)
         report.update(end_date=args.end_date,input_sha256=file_hash(args.csv),
                       metadata_sha256=file_hash(args.metadata) if args.metadata else None,
                       opens_sha256=file_hash(args.opens) if args.opens else None,

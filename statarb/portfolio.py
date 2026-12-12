@@ -55,7 +55,7 @@ def formation_relative_volatility(names, train, candidate, metadata, strategy):
 def walk_forward_portfolio(names, observations, formation, test_size, config, costs, *, max_pairs=2,
                            max_q=.05, metadata=None, allow_missing=False, symbol_fees=None,
                            open_observations=None, fdr_method='bh', screen_method='cointegration',
-                           max_distance=.01, allocation_method='equal', volatility_floor=.0001):
+                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False):
     """Select disjoint pairs greedily; allocate independent sleeves per fold.
 
     Returns portfolio daily rows, pair daily rows, fold reports and tail count.
@@ -70,13 +70,13 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
         raise ValueError('volatility_floor must be finite and positive')
     opens=_validate_universe_inputs(names,observations,formation,test_size,config,costs,max_q,
                                     metadata,allow_missing,symbol_fees,open_observations,
-                                    fdr_method,screen_method,max_distance)
+                                    fdr_method,screen_method,max_distance,same_group)
     daily=[]; pair_daily=[]; folds=[]; cash=config.initial_cash; start=formation
     while len(observations)-start>=3:
         end=min(start+test_size,len(observations))
         train=observations[start-formation:start]; test=observations[start:end]
         included,excluded,candidates,eligible=_screen_formation(names,train,metadata,screen_method,
-                                                                fdr_method,max_q,max_distance)
+                                                                fdr_method,max_q,max_distance,same_group=same_group)
         selected=[]; used=set()
         for candidate in eligible:
             legs={candidate['x'],candidate['y']}
@@ -132,6 +132,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--csv',required=True,help='wide date,symbol prices')
     p.add_argument('--metadata'); p.add_argument('--opens'); p.add_argument('--end-date')
+    p.add_argument('--same-group',action='store_true',help='screen only within stable formation groups')
     p.add_argument('--allow-missing',action='store_true')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--max-pairs',type=int,default=2)
@@ -184,14 +185,14 @@ def main():
                          max_pairs=args.max_pairs,max_q=args.max_q,metadata=metadata,allow_missing=args.allow_missing,
                          symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
                          screen_method=args.screen_method,max_distance=args.max_distance,
-                         allocation_method=args.allocation,volatility_floor=args.volatility_floor)
+                         allocation_method=args.allocation,volatility_floor=args.volatility_floor,same_group=args.same_group)
         report={'input_sha256':file_hash(args.csv),'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
                 'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation_bars':args.formation,'test_size':args.test_size,'max_pairs':args.max_pairs,
-                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,
+                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'same_group':args.same_group,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
