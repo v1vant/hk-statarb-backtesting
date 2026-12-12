@@ -104,6 +104,30 @@ def screen(names, rows, *, sort_by='bh'):
     return sorted(results, key=lambda r: r['p_adjusted_'+sort_by])
 
 
+def distance_screen(names, rows):
+    """Rank formation pairs by mean squared difference of normalized prices.
+
+    A positive OLS hedge is checked separately by the caller. No p-values or
+    significance claims are produced by this descriptive distance.
+    """
+    results=[]
+    for ix,iy in itertools.combinations(range(len(names)),2):
+        bars=[Bar(day,values[ix],values[iy]) for day,values in rows]
+        result={'x':names[ix],'y':names[iy],'observations':len(bars),
+                'alpha':None,'beta':None,'distance':None,'status':'ok'}
+        try:
+            alpha,beta=fit_ols(bars)
+            x0,y0=bars[0].x,bars[0].y
+            distance=sum((b.x/x0-b.y/y0)**2 for b in bars)/len(bars)
+            if not all(math.isfinite(v) for v in (alpha,beta,distance)):
+                raise ValueError('non-finite fit or distance')
+            result.update(alpha=alpha,beta=beta,distance=distance)
+        except (ValueError,ArithmeticError) as exc:
+            result['status']=f'failed: {exc}'
+        results.append(result)
+    return sorted(results,key=lambda r:r['distance'] if r['distance'] is not None else math.inf)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Screen wide CSV using formation-only Engle-Granger tests')
     parser.add_argument('--csv', required=True, help='date followed by synchronized price columns')

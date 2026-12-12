@@ -10,16 +10,16 @@ from pathlib import Path
 from dataclasses import asdict, replace
 from .core import Bar, Config, Costs, backtest, flat_rows, metrics
 from .bootstrap import file_hash
-from .screen import read_universe, screen
+from .screen import read_universe, screen, distance_screen
 from .fees import TaxSchedule, read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh'):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
-    Choose the lowest chosen-adjustment p-value, with input order as tie-breaker,
+    Choose the lowest adjusted p-value or normalized-price distance, with input order as tie-breaker,
     requiring a successful test and positive OLS hedge ratio. Folds are isolated,
     and positions are closed at the selected fill on the final bar. A final tail shorter
     than three bars is explicitly reported, not tested.
@@ -36,6 +36,10 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         raise ValueError('max_q must be between 0 and 1')
     if fdr_method not in ('bh','by'):
         raise ValueError('fdr_method must be bh or by')
+    if screen_method not in ('cointegration','distance'):
+        raise ValueError('screen_method must be cointegration or distance')
+    if not math.isfinite(max_distance) or max_distance < 0:
+        raise ValueError('max_distance must be finite and nonnegative')
     if len(observations) - formation < 3:
         raise ValueError('not enough observations after formation')
     if symbol_fees is None:
@@ -102,12 +106,13 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                 for j,idx in enumerate(indices):
                     if metadata is not None: factors[j] *= metadata[(day,names[idx])].split
                 screen_train.append((day,[values[idx]*factors[j] for j,idx in enumerate(indices)]))
-            candidates = screen(included, screen_train)
+            candidates = screen(included, screen_train) if screen_method=='cointegration' else distance_screen(included, screen_train)
         else:
             candidates = []
-        qfield='p_adjusted_'+fdr_method
+        qfield='p_adjusted_'+fdr_method if screen_method=='cointegration' else 'distance'
+        threshold=max_q if screen_method=='cointegration' else max_distance
         pair_order={pair:index for index,pair in enumerate(combinations(included,2))}
-        eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= max_q]
+        eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= threshold]
         eligible.sort(key=lambda r:(r[qfield],pair_order[(r['x'],r['y'])]))
         selected = eligible[0] if eligible else None
         fold_id = len(folds) + 1
@@ -157,7 +162,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],
                       'test_start':test[0][0], 'test_end':test[-1][0],
                       'eligible_symbols':included, 'excluded_symbols':excluded, 'selected':selected, 'candidates':candidates,
-                      'fdr_method':fdr_method,
+                      'screen_method':screen_method,'fdr_method':fdr_method if screen_method=='cointegration' else None,
                       'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                       'metrics':metrics(result,cash,config.periods_per_year)})
         cash=result[-1]['equity']
@@ -174,6 +179,8 @@ def main():
     parser.add_argument('--end-date',help='inclusive ISO evaluation cutoff; later price and metadata values ignored')
     parser.add_argument('--formation',type=int,default=200)
     parser.add_argument('--test-size',type=int,default=63)
+    parser.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
+    parser.add_argument('--max-distance',type=float,default=.01,help='maximum normalized-price mean squared distance')
     parser.add_argument('--max-q',type=float,default=.05,help='maximum adjusted p-value')
     parser.add_argument('--fdr-method',choices=['bh','by'],default='bh',help='multiple-testing adjustment used for selection')
     parser.add_argument('--strategy',choices=['spread','ratio'],default='spread')
@@ -223,7 +230,7 @@ def main():
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
-        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method)
+        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method,args.screen_method,args.max_distance)
         metadata_digest=None
         if args.metadata:
             with open(args.metadata,'rb') as source:
@@ -238,7 +245,9 @@ def main():
                 'config':asdict(config),'costs':asdict(costs),
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                 'end_date':args.end_date,'input_start':data[0][0],'input_end':data[-1][0],
-                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'max_q':args.max_q,'fdr_method':args.fdr_method,
+                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'screen_method':args.screen_method,'max_q':args.max_q if args.screen_method=='cointegration' else None,
+                'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
+                'max_distance':args.max_distance if args.screen_method=='distance' else None,
                 'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as file:
