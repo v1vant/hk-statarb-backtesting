@@ -1,12 +1,14 @@
 import argparse, csv, json
 from .core import Config, Costs, backtest, fit_ols, metrics
 from .data import read_csv, synthetic
+from .walkforward import walk_forward
 
 def main():
     p=argparse.ArgumentParser(description='Out-of-sample fixed-hedge pairs backtest')
     p.add_argument('--csv',help='CSV with date,x,y; omit for synthetic demonstration')
     p.add_argument('--formation',type=int,default=200)
     p.add_argument('--strategy',choices=['spread','ratio'],default='spread')
+    p.add_argument('--walk-forward-bars',type=int,help='refit on rolling formation windows; liquidate at each test fold end')
     p.add_argument('--lookback',type=int,default=20)
     p.add_argument('--entry',type=float,default=2.0)
     p.add_argument('--exit',type=float,default=0.5)
@@ -18,11 +20,15 @@ def main():
     a=p.parse_args(); bars=read_csv(a.csv) if a.csv else synthetic()
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
-    alpha,beta=fit_ols(train)
     config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit)
+    alpha,beta=fit_ols(train) if a.strategy == "spread" else (0.0,1.0)
     costs=Costs(a.commission_bps,a.tax_bps,a.slippage_bps,a.borrow_bps)
-    rows=backtest(test,alpha,beta,config,costs,train)
+    if a.walk_forward_bars is not None:
+        rows,folds,tail=walk_forward(bars,a.formation,a.walk_forward_bars,config,costs)
+    else:
+        rows=backtest(test,alpha,beta,config,costs,train)
+        folds,tail=[],0
     with open(a.output,'w',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
-    print(json.dumps({'strategy':a.strategy,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'output':a.output},indent=2))
+    print(json.dumps({'strategy':a.strategy,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'folds':folds,'untested_tail_bars':tail,'output':a.output},indent=2))
 if __name__=='__main__': main()

@@ -1,0 +1,35 @@
+# Research guide and development roadmap
+
+This document is a practical starting point for a research process, not a claim of trading profitability. The framework is a close-to-close simulator; it cannot establish live execution feasibility.
+
+## Repeatable research process
+
+1. Record a hypothesis, universe, point-in-time membership, data source, timestamp conventions, adjustment policy, parameter range and planned evaluation before testing. Include delisted securities and retain a genuinely untouched final holdout.
+2. Obtain synchronized histories without filling missing prices across suspensions. Check data rights, currencies, calendar, duplicates, symbol changes, stale closes, corporate actions, extreme returns and constituent changes. A wide CSV must be complete over the formation sample; the screener rejects missing values rather than silently imputing them.
+3. Restrict screening to the formation sample. Investigate whether series plausibly satisfy the I(1) assumptions of the Engle–Granger procedure, use economic relationships and liquidity filters, and record all tested hypotheses. Choose a direction before screening. The optional screener tests one direction per pair and applies a Benjamini–Hochberg correction; correlated pairs can complicate its statistical interpretation.
+4. Evaluate the preselected pair and predeclared parameters in out-of-sample folds. Use the walk-forward mode for repeated model fitting, remembering it does not redo pair selection. Any selection of the pair, parameters or cost assumptions based on those folds converts them into development data. Reserve a final holdout or use properly nested evaluation.
+5. Examine fold-level behavior, turnover and drawdown, concentration, spread behavior, breaks, and sensitivity to plausible execution costs and borrow. Compare against simple benchmarks and test across market regimes. Avoid treating an annualized Sharpe from a short or autocorrelated sample as proof.
+6. Separately assess whether a short can actually be located and executed, whether lot sizes permit the hedge, and how distributions and corporate actions affect each leg. Record decisions and assumptions so another researcher can reproduce the result.
+
+## Hong Kong sources and practical constraints
+
+- [HKEX securities transaction fees](https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction?sc_lang=en) describes exchange and levy schedules; confirm historical effective dates, stamp duty, broker and clearing charges for each security. The flat built-in default is only illustrative.
+- [HKEX regulated short selling](https://www.hkex.com.hk/services/trading/securities/overview/regulated-short-selling?sc_lang=en) explains designated securities and the tick rule. Eligibility changes over time; the current list cannot be substituted for historical eligibility. Borrow locates, recall risk and financing are separate concerns.
+- [HKEX short-selling designated list example](https://www.hkex.com.hk/eng/market/sec_tradinfo/ds20261211.htm) is a dated snapshot, not a point-in-time history or a recommendation. Check the relevant dated list for each observation.
+- [statsmodels Engle–Granger documentation](https://www.statsmodels.org/stable/generated/statsmodels.tsa.stattools.coint.html) describes the test, assumptions and implementation options.
+
+Consult the original sources and broker documentation for the relevant period; regulations, charges and data availability change. Daily closing prices do not provide order-book depth, queue position, intraday tick-rule compliance or reliable capacity estimates.
+
+## What is and is not implemented
+
+Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, isolated walk-forward folds, and an optional formation-only cointegration screener. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+
+Priority extensions:
+
+- Point-in-time data adapters and quality reports, with explicit calendars and corporate-action conventions; separate raw execution prices from adjusted research signals and model dividends owed by shorts.
+- Historical per-instrument fees and rounding; board lots, borrow availability and recalls, short-sale eligibility, trading halts and cash/margin constraints.
+- Formation-only universe construction and pair selection inside each walk-forward fold, plus nested parameter selection and a locked final holdout.
+- More robust cointegration diagnostics and multiple-testing controls under dependent tests; bootstrap uncertainty intervals, structural-break checks, capacity and execution sensitivity.
+- Additional strategies and benchmarks, configuration files, reproducible experiment metadata, trade-level reporting and audit trails.
+
+Avoid copying third-party code without reviewing the specific license and retaining required notices. Existing implementation was written for this project; the external links are references rather than incorporated source code.

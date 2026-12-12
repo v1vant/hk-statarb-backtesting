@@ -57,7 +57,7 @@ def fit_ols(bars: Sequence[Bar]):
     beta = sum((b.x-mx)*(b.y-my) for b in bars)/denom
     return my-beta*mx, beta
 
-def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Config(), costs: Costs = Costs(), history: Sequence[Bar] = ()):
+def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Config(), costs: Costs = Costs(), history: Sequence[Bar] = (), liquidate: bool = False):
     """Signals use prior closes; fills occur at the current close. Positions are fixed shares.
 
     history is pre-test data for signal warmup, never traded. The initial test bar
@@ -76,7 +76,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     state=0
     rows=[]
     previous=None
-    for b in bars:
+    for index, b in enumerate(bars):
         # Borrow is charged on prior close short market value for each elapsed bar.
         borrow = 0.0 if previous is None else (max(-qx*previous.x,0)+max(-qy*previous.y,0))*costs.annual_borrow_bps/10000/config.periods_per_year
         cash -= borrow
@@ -94,6 +94,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 elif z <= -config.entry: new_state=1
             elif state == 1 and z >= -config.exit: new_state=0
             elif state == -1 and z <= config.exit: new_state=0
+        # A scheduled final-close liquidation suppresses any final-bar entry.
+        if liquidate and index == len(bars)-1:
+            new_state=0
         turnover=fee=0.0
         if new_state != state:
             # y - beta*x spread, scaled to gross market exposure at fill.
@@ -112,6 +115,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             qx,qy=target_x,target_y
             state=new_state
         equity=cash+qx*b.x+qy*b.y
+        if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
         rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'fees':fee,'borrow':borrow})
         spread.append(signal_value(b))
         previous=b

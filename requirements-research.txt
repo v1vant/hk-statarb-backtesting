@@ -1,0 +1,2 @@
+# Optional cointegration screening; the backtesting engine has no dependencies.
+statsmodels>=0.14,<0.15
