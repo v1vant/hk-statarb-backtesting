@@ -80,6 +80,7 @@ def main():
     parser.add_argument('--fee-schedule-y',help='override common schedule for y')
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--borrow-bps',type=float,default=300.)
+    parser.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     parser.add_argument('--fee-scales',type=float,nargs='+',default=[0.,1.,2.])
     parser.add_argument('--borrow-scales',type=float,nargs='+',default=[0.,1.,2.])
     parser.add_argument('--output',help='optional JSON report; also printed to stdout')
@@ -88,7 +89,7 @@ def main():
         inputs=[Path(p).resolve() for p in (args.csv,args.fee_schedule,args.fee_schedule_x,args.fee_schedule_y) if p]
         if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         bars=read_csv(args.csv) if args.csv else synthetic()
-        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,
+        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)

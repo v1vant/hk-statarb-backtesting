@@ -83,6 +83,26 @@ class BorrowModelTests(unittest.TestCase):
         fallback=backtest(self.bars,0,1,self.cfg,Costs(annual_borrow_bps=25200),self.history)
         self.assertAlmostEqual(fallback[1]['borrow'],expected/2)
 
+    def test_calendar_borrow_charges_elapsed_days_at_prior_rate(self):
+        bars=[replace(self.bars[0],date='2020-01-10',y_borrow_bps=3650),
+              replace(self.bars[1],date='2020-01-13',y_borrow_bps=0),
+              replace(self.bars[2],date='2020-01-14',y_borrow_bps=0)]
+        cfg=replace(self.cfg,borrow_day_count='calendar')
+        rows=backtest(bars,0,1,cfg,Costs(),self.history)
+        notional=(1000/23)*13
+        self.assertAlmostEqual(rows[1]['borrow'],notional*.365*3/365)
+        self.assertEqual(rows[2]['borrow'],0)
+        bar_rows=backtest(bars,0,1,self.cfg,Costs(),self.history)
+        self.assertAlmostEqual(bar_rows[1]['borrow'],notional*.365/252)
+        with self.assertRaises(ValueError): replace(cfg,borrow_day_count='invalid')
+
+    def test_calendar_option_reported_in_pair_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out=os.path.join(directory,'daily.csv')
+            result=subprocess.run([sys.executable,'-m','statarb','--borrow-day-count','calendar',
+                                   '--output',out],check=True,capture_output=True,text=True)
+            self.assertEqual(json.loads(result.stdout)['borrow_day_count'],'calendar')
+
     def test_borrow_sensitivity_scales_symbol_specific_rates(self):
         bars=[replace(b,x_borrow_bps=300,y_borrow_bps=300) for b in synthetic(130)]
         cfg=Config(lookback=10,entry=1.2,exit=.3,initial_cash=10000)

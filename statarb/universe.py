@@ -189,6 +189,7 @@ def main():
     parser.add_argument('--lot-x',type=int,help='board lot for selected x, constant across universe')
     parser.add_argument('--lot-y',type=int,help='board lot for selected y, constant across universe')
     parser.add_argument('--borrow-bps',type=float,default=300.)
+    parser.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     parser.add_argument('--output',default='universe-results.csv')
     parser.add_argument('--report',default='universe-report.json')
     args=parser.parse_args()
@@ -211,7 +212,7 @@ def main():
         with open(args.csv,'rb') as source:
             for chunk in iter(lambda: source.read(1024*1024),b''):
                 digest.update(chunk)
-        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,fill_at=args.fill_at)
+        config=Config(strategy=args.strategy,lookback=args.lookback,entry=args.entry,exit=args.exit,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None

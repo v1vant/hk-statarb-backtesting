@@ -106,11 +106,14 @@ class Config:
     cooldown_bars: int = 0
     signal_mode: str = "reversion"
     fill_at: str = "close"
+    borrow_day_count: str = "bars"
     def __post_init__(self):
         if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.borrow_day_count not in ('bars','calendar'):
+            raise ValueError('borrow_day_count must be bars or calendar')
         if self.fill_at not in ('close','open'):
             raise ValueError('fill_at must be close or open')
         if self.signal_mode not in ('reversion','momentum'):
@@ -201,8 +204,10 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         if previous is not None:
             x_rate = costs.annual_borrow_bps if previous.x_borrow_bps is None else previous.x_borrow_bps*costs.specific_borrow_scale
             y_rate = costs.annual_borrow_bps if previous.y_borrow_bps is None else previous.y_borrow_bps*costs.specific_borrow_scale
-            borrow_x=max(-qx*previous.x,0)*x_rate/10000/config.periods_per_year
-            borrow_y=max(-qy*previous.y,0)*y_rate/10000/config.periods_per_year
+            fraction = ((date.fromisoformat(b.date)-date.fromisoformat(previous.date)).days/365
+                        if config.borrow_day_count == 'calendar' else 1/config.periods_per_year)
+            borrow_x=max(-qx*previous.x,0)*x_rate/10000*fraction
+            borrow_y=max(-qy*previous.y,0)*y_rate/10000*fraction
         borrow=borrow_x+borrow_y
         cash -= borrow
         # Entitlement belongs to shares held before this bar's close fill.
