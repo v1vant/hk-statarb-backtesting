@@ -73,7 +73,7 @@ class PortfolioLiquidityTests(unittest.TestCase):
                 pw.writerow([first.date,first.x,first.y,second.x,second.y]); vw.writerow([first.date,100000,100000,100000,100000])
         cmd=[sys.executable,'-m','statarb.portfolio','--csv',source,'--formation','80','--test-size','25',
              '--lookback','10','--entry','1.2','--screen-method','distance','--max-distance','1',
-             '--output',self.port,'--pair-daily',self.pairs,'--report',report]
+             '--max-sleeve-fraction','.3','--output',self.port,'--pair-daily',self.pairs,'--report',report]
         subprocess.run(cmd,check=True,capture_output=True,text=True)
         risk=[sys.executable,'-m','statarb.portfolio_liquidity','--portfolio',self.port,'--pair-daily',self.pairs,
               '--selection-report',report,'--symbol-volumes',self.volumes,'--output',out]

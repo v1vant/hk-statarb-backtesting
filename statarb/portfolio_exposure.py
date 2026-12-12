@@ -44,7 +44,10 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
         if (not ident or ident in folds or start>end or any(not i for i in ids) or len(set(ids))!=len(ids)
                 or any(not isinstance(x,str) or not isinstance(y,str) or not x or not y or x==y for _,x,y in pairs)):
             raise ValueError('invalid or duplicate fold selection')
-        folds[ident]={'start':start,'end':end,'ids':set(ids),'pairs':{i:(x,y) for i,x,y in pairs}}
+        reserve=fold.get('reserve_cash')
+        if reserve is not None and (isinstance(reserve,bool) or not isinstance(reserve,(int,float)) or not math.isfinite(reserve) or reserve<0):
+            raise ValueError('invalid fold reserve cash')
+        folds[ident]={'start':start,'end':end,'ids':set(ids),'pairs':{i:(x,y) for i,x,y in pairs},'reserve_cash':reserve}
     if not folds: raise ValueError('selection report has no folds')
     portfolios=[]; seen_dates=set(); seen_folds=defaultdict(list)
     with open(portfolio_path,newline='',encoding='utf-8-sig') as f:
@@ -59,7 +62,11 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
                 raise ValueError(f'portfolio date or fold does not match selection report: {day}')
             equity=_number(row,'equity',True); cash=_number(row,'cash'); open_pairs=_number(row,'open_pairs')
             if open_pairs<0 or not open_pairs.is_integer(): raise ValueError(f'invalid open_pairs on {day}')
-            portfolios.append({'date':day,'fold':fold,'equity':equity,'cash':cash,'open_pairs':int(open_pairs)})
+            reserve=_number(row,'reserve_cash') if 'reserve_cash' in columns else None
+            expected_reserve=folds[fold]['reserve_cash']
+            if (reserve is None)!=(expected_reserve is None) or (reserve is not None and (reserve<0 or not _close(reserve,expected_reserve))):
+                raise ValueError(f'reserve cash does not match selection report on {day}')
+            portfolios.append({'date':day,'fold':fold,'equity':equity,'cash':cash,'reserve_cash':reserve,'open_pairs':int(open_pairs)})
             seen_dates.add(day); seen_folds[fold].append(day)
     if not portfolios: raise ValueError('portfolio CSV is empty')
     if set(seen_folds)!=set(folds) or any((days[0],days[-1])!=(folds[key]['start'],folds[key]['end']) for key,days in seen_folds.items()):
@@ -93,10 +100,11 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
         day=portfolio['date']; fold=portfolio['fold']; parts=by_date[day]
         if set(parts)!=folds[fold]['ids'] or any(part['fold']!=fold for part in parts.values()):
             raise ValueError(f'missing or mismatched sleeve rows on {day}')
+        reserve=portfolio['reserve_cash'] if portfolio['reserve_cash'] is not None else 0.0
         if parts:
-            if not _close(sum(part['equity'] for part in parts.values()),portfolio['equity']) or not _close(sum(part['cash'] for part in parts.values()),portfolio['cash']):
+            if not _close(sum(part['equity'] for part in parts.values())+reserve,portfolio['equity']) or not _close(sum(part['cash'] for part in parts.values())+reserve,portfolio['cash']):
                 raise ValueError(f'portfolio and sleeve values do not reconcile on {day}')
-        elif not _close(portfolio['equity'],portfolio['cash']):
+        elif not _close(portfolio['equity'],portfolio['cash']) or (portfolio['reserve_cash'] is not None and not _close(portfolio['cash'],reserve)):
             raise ValueError(f'cash-only portfolio does not reconcile on {day}')
         if sum(part['state']!=0 for part in parts.values())!=portfolio['open_pairs']:
             raise ValueError(f'open pair count does not reconcile on {day}')
@@ -112,7 +120,7 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
         largest=max((abs(value) for value in notionals.values()),default=0.0)/portfolio['equity']
         if not all(math.isfinite(v) for v in (gross,net,largest)):
             raise ValueError(f'exposure overflow on {day}')
-        daily.append({'date':day,'fold':fold,'equity':portfolio['equity'],'open_pairs':portfolio['open_pairs'],
+        daily.append({'date':day,'fold':fold,'equity':portfolio['equity'],'reserve_cash':portfolio['reserve_cash'],'open_pairs':portfolio['open_pairs'],
                       'gross_exposure':gross,'net_exposure':net,'largest_symbol_exposure':largest,
                       'gross_limit_exceeded':gross>gross_limit,'symbol_notionals':notionals})
     return {'start':daily[0]['date'],'end':daily[-1]['date'],'bars':len(daily),'gross_limit':gross_limit,

@@ -71,7 +71,8 @@ class PortfolioExposureTests(unittest.TestCase):
             for first,second in zip(a,b): w.writerow([first.date,first.x,first.y,second.x,second.y])
         cmd=[sys.executable,'-m','statarb.portfolio','--csv',source,'--formation','80','--test-size','25',
              '--lookback','10','--entry','1.2','--screen-method','distance','--max-distance','1',
-             '--allocation','inverse_volatility','--output',self.portfolio,'--pair-daily',self.pairs,'--report',report]
+             '--allocation','inverse_volatility','--max-sleeve-fraction','.3',
+             '--output',self.portfolio,'--pair-daily',self.pairs,'--report',report]
         subprocess.run(cmd,check=True,capture_output=True,text=True)
         risk=[sys.executable,'-m','statarb.portfolio_exposure','--portfolio',self.portfolio,
               '--pair-daily',self.pairs,'--selection-report',report,'--output',out]
@@ -80,8 +81,15 @@ class PortfolioExposureTests(unittest.TestCase):
         with open(out) as f: result=json.load(f)
         self.assertEqual(result['bars'],25)
         self.assertGreater(result['maximum_gross_exposure'],0)
+        self.assertGreater(result['daily'][0]['reserve_cash'],0)
         self.assertEqual(len(result['selection_report_sha256']),64)
         self.assertNotEqual(subprocess.run(risk[:-1]+[report],capture_output=True).returncode,0)
+        with open(report) as f: corrupted=json.load(f)
+        corrupted['folds'][0]['reserve_cash']+=1
+        with open(report,'w') as f: json.dump(corrupted,f)
+        result=subprocess.run(risk,capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('reserve cash does not match',result.stderr)
 
 
 if __name__=='__main__': unittest.main()

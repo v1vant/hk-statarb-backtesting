@@ -36,12 +36,12 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
                          capital_scales, fee_scales, borrow_scales, *, max_q=.05, metadata=None,
                          allow_missing=False, symbol_fees=None, open_observations=None,
                          fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0,
-                         portfolio_pairs=None, allocation_method='equal', volatility_floor=.0001):
+                         portfolio_pairs=None, allocation_method='equal', volatility_floor=.0001, max_sleeve_fraction=None):
     """Run a predeclared grid; screen only on formation data and preserve insolvencies."""
     if portfolio_pairs is not None and (type(portfolio_pairs) is not int or portfolio_pairs<1):
         raise ValueError('portfolio_pairs must be a positive integer or None')
-    if portfolio_pairs is None and allocation_method!='equal':
-        raise ValueError('non-equal allocation requires portfolio_pairs')
+    if portfolio_pairs is None and (allocation_method!='equal' or max_sleeve_fraction is not None):
+        raise ValueError('allocation or sleeve limit requires portfolio_pairs')
     _scales(capital_scales,'capital_scales',positive=True)
     _scales(fee_scales,'fee_scales'); _scales(borrow_scales,'borrow_scales')
     if len(capital_scales)*len(fee_scales)*len(borrow_scales)>100:
@@ -69,7 +69,8 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
                     metadata=metadata,allow_missing=allow_missing,symbol_fees=fees,open_observations=open_observations,
                     fdr_method=fdr_method,screen_method=screen_method,max_distance=max_distance,
                     allocation_method=allocation_method,volatility_floor=volatility_floor,
-                    same_group=same_group,min_avg_turnover=min_avg_turnover,_screen_cache=cache)
+                    same_group=same_group,min_avg_turnover=min_avg_turnover,
+                    max_sleeve_fraction=max_sleeve_fraction,_screen_cache=cache)
                 ledger=[trade for _,group in groupby(pair_rows,key=lambda row:row['pair_id'])
                         for trade in trade_ledger(list(group))]
             result.update(status='ok',metrics=metrics(rows,scenario_config.initial_cash,config.periods_per_year),
@@ -85,6 +86,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
             'engine':'portfolio' if portfolio_pairs is not None else 'universe','portfolio_pairs':portfolio_pairs,
             'allocation_method':allocation_method if portfolio_pairs is not None else None,
             'volatility_floor':volatility_floor if portfolio_pairs is not None else None,
+            'max_sleeve_fraction':max_sleeve_fraction if portfolio_pairs is not None else None,
             'max_q':max_q if screen_method=='cointegration' else None,
             'fdr_method':fdr_method if screen_method=='cointegration' else None,
             'max_distance':max_distance if screen_method=='distance' else None,
@@ -103,6 +105,7 @@ def main():
     p.add_argument('--allow-missing',action='store_true')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--portfolio-pairs',type=int,help='rerun a disjoint multi-pair portfolio with this maximum pair count')
+    p.add_argument('--max-sleeve-fraction',type=float,help='maximum starting equity fraction allocated to any pair')
     p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal')
     p.add_argument('--volatility-floor',type=float,default=.0001)
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
@@ -150,7 +153,8 @@ def main():
                                     args.borrow_scales,max_q=args.max_q,metadata=metadata,allow_missing=args.allow_missing,
                                     symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
                                     screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,
-                                    portfolio_pairs=args.portfolio_pairs,allocation_method=args.allocation,volatility_floor=args.volatility_floor)
+                                    portfolio_pairs=args.portfolio_pairs,allocation_method=args.allocation,volatility_floor=args.volatility_floor,
+                                    max_sleeve_fraction=args.max_sleeve_fraction)
         report.update(end_date=args.end_date,input_sha256=file_hash(args.csv),
                       metadata_sha256=file_hash(args.metadata) if args.metadata else None,
                       opens_sha256=file_hash(args.opens) if args.opens else None,

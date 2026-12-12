@@ -74,13 +74,15 @@ class PortfolioSensitivityTests(unittest.TestCase):
                 w=csv.writer(f); w.writerow(['date',*self.names]); w.writerows([day,*values] for day,values in self.rows)
             cmd=[sys.executable,'-m','statarb.universe_sensitivity','--csv',source,'--formation','80',
                  '--test-size','25','--lookback','10','--entry','1.2','--screen-method','distance','--max-distance','1',
-                 '--portfolio-pairs','2','--allocation','inverse_volatility','--capital-scales','1','2',
+                 '--portfolio-pairs','2','--allocation','inverse_volatility','--max-sleeve-fraction','.3','--capital-scales','1','2',
                  '--fee-scales','1','--borrow-scales','1','--output',output]
             proc=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(proc.returncode,0,proc.stderr)
             with open(output) as f: data=json.load(f)
             self.assertEqual((data['engine'],data['portfolio_pairs'],data['allocation_method']),('portfolio',2,'inverse_volatility'))
             self.assertEqual(data['scenario_count'],2)
+            self.assertEqual(data['max_sleeve_fraction'],.3)
+            self.assertTrue(all(s['folds'][0]['reserve_cash']>0 for s in data['scenarios']))
             self.assertTrue(all(len(s['folds'][0]['selected_pairs'])==2 for s in data['scenarios']))
             self.assertNotEqual(subprocess.run(cmd[:-1]+[source],capture_output=True).returncode,0)
 

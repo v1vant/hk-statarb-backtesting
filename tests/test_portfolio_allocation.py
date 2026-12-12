@@ -9,7 +9,7 @@ from unittest.mock import patch
 from statarb import Config, Costs
 from statarb.data import synthetic
 from statarb.metadata import SymbolDay
-from statarb.portfolio import formation_relative_volatility, walk_forward_portfolio
+from statarb.portfolio import capped_weights, formation_relative_volatility, walk_forward_portfolio
 
 
 class PortfolioAllocationTests(unittest.TestCase):
@@ -37,6 +37,27 @@ class PortfolioAllocationTests(unittest.TestCase):
         self.assertAlmostEqual(sum(p['allocation_weight'] for p in first),1)
         for row in rows:
             self.assertAlmostEqual(row['equity'],sum(p['equity'] for p in details if p['date']==row['date']))
+
+    def test_sleeve_caps_redistribute_or_hold_cash(self):
+        for actual,expected in zip(capped_weights([.9,.1],.6),(.6,.4)):
+            self.assertAlmostEqual(actual,expected)
+        self.assertEqual(capped_weights([.5,.5],.3),[.3,.3])
+        with patch('statarb.universe.distance_screen',return_value=self.candidates):
+            rows,details,folds,_=walk_forward_portfolio(self.names,self.rows,80,25,self.cfg,self.costs,
+                                  screen_method='distance',max_distance=1,max_sleeve_fraction=.3)
+        first=folds[0]
+        self.assertAlmostEqual(first['reserve_cash'],4000)
+        self.assertTrue(all(p['allocation_weight']<=.3 for p in first['selected_pairs']))
+        self.assertAlmostEqual(sum(p['initial_cash'] for p in first['selected_pairs'])+first['reserve_cash'],10000)
+        for row in rows:
+            parts=[p for p in details if p['date']==row['date']]
+            self.assertAlmostEqual(row['equity'],sum(p['equity'] for p in parts)+row['reserve_cash'])
+            self.assertAlmostEqual(row['cash'],sum(p['cash'] for p in parts)+row['reserve_cash'])
+        self.assertAlmostEqual(folds[1]['initial_cash'],rows[24]['equity'])
+        for value in (0,-1,1.01,True,float('nan')):
+            with self.assertRaises(ValueError):
+                walk_forward_portfolio(self.names,self.rows,80,25,self.cfg,self.costs,
+                                       screen_method='distance',max_sleeve_fraction=value)
 
     def test_split_adjustment_and_floor(self):
         split=[(day,[v[0] if i<40 else v[0]/2,*v[1:]]) for i,(day,v) in enumerate(self.rows)]

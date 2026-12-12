@@ -60,10 +60,28 @@ def formation_relative_volatility(names, train, candidate, metadata, strategy):
     return value
 
 
+def capped_weights(weights, cap):
+    """Cap sleeve weights and redistribute proportionally; retain any excess cash."""
+    if cap is None: return list(weights)
+    remaining=1.0; active=list(range(len(weights))); result=[0.0]*len(weights)
+    while active and remaining>0:
+        total=math.fsum(weights[i] for i in active)
+        if not math.isfinite(total) or total<=0: raise ValueError('invalid allocation weights')
+        proposed={i:remaining*weights[i]/total for i in active}
+        capped=[i for i in active if proposed[i]>cap]
+        if not capped:
+            for i in active: result[i]=proposed[i]
+            break
+        for i in capped: result[i]=cap
+        remaining=max(0.0,remaining-cap*len(capped))
+        active=[i for i in active if i not in capped]
+    return result
+
+
 def walk_forward_portfolio(names, observations, formation, test_size, config, costs, *, max_pairs=2,
                            max_q=.05, metadata=None, allow_missing=False, symbol_fees=None,
                            open_observations=None, fdr_method='bh', screen_method='cointegration',
-                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, _screen_cache=None):
+                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, max_sleeve_fraction=None, _screen_cache=None):
     """Select disjoint pairs greedily; allocate independent sleeves per fold.
 
     Returns portfolio daily rows, pair daily rows, fold reports and tail count.
@@ -72,6 +90,8 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
     """
     if type(max_pairs) is not int or max_pairs<1:
         raise ValueError('max_pairs must be a positive integer')
+    if max_sleeve_fraction is not None and (isinstance(max_sleeve_fraction,bool) or not isinstance(max_sleeve_fraction,(int,float)) or not math.isfinite(max_sleeve_fraction) or not 0<max_sleeve_fraction<=1):
+        raise ValueError('max_sleeve_fraction must be finite and in (0, 1]')
     if allocation_method not in ('equal','inverse_volatility'):
         raise ValueError('allocation_method must be equal or inverse_volatility')
     if isinstance(volatility_floor,bool) or not isinstance(volatility_floor,(int,float)) or not math.isfinite(volatility_floor) or volatility_floor<=0:
@@ -103,8 +123,17 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
             else:
                 volatilities=[None]*len(selected)
                 weights=[1/len(selected)]*len(selected)
-            allocations=[cash*weight for weight in weights[:-1]]
-            allocations.append(cash-sum(allocations))
+            weights=capped_weights(weights,max_sleeve_fraction)
+            if max_sleeve_fraction is None:
+                allocations=[cash*weight for weight in weights[:-1]]
+                allocations.append(cash-sum(allocations))
+            else:
+                allocations=[cash*weight for weight in weights]
+                excess=math.fsum(allocations)-cash
+                if excess>0:
+                    if excess>cash*1e-12: raise ValueError('portfolio allocations exceed capital')
+                    allocations[-1]-=excess
+            reserve_cash=max(0.0,cash-math.fsum(allocations))
             if any(not math.isfinite(value) or value<=0 for value in allocations):
                 raise ValueError('portfolio sleeve allocation is not finite and positive')
             for number,(candidate,allocation,volatility) in enumerate(zip(selected,allocations,volatilities),1):
@@ -121,19 +150,21 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
                                      'metrics':metrics(result,allocation,config.periods_per_year),
                                      'trades':summarize(trade_ledger(pair_rows))})
         else:
-            sleeves=[flat_rows((day for day,_ in test),cash)]
+            reserve_cash=cash
         fold_rows=[]
         for index,(day,_) in enumerate(test):
             parts=[sleeve[index] for sleeve in sleeves]
             if any(part['date']!=day for part in parts): raise ValueError('sleeve dates are not aligned')
             row={'date':day,**{field:sum(part.get(field,0.0) for part in parts) for field in SUM_FIELDS},
-                 'open_pairs':sum(part['state']!=0 for part in parts),'fold':fold_id}
+                 'reserve_cash':reserve_cash,'open_pairs':sum(part['state']!=0 for part in parts),'fold':fold_id}
+            row['cash']+=reserve_cash
+            row['equity']+=reserve_cash
             fold_rows.append(row)
         daily.extend(fold_rows)
         folds.append({'fold':fold_id,'formation_start':train[0][0],'formation_end':train[-1][0],
                       'test_start':test[0][0],'test_end':test[-1][0],
                       'eligible_symbols':included,'excluded_symbols':excluded,'formation_avg_turnover':turnovers,'screen_candidates':candidates,
-                      'selected_pairs':pair_reports,'initial_cash':cash,
+                      'selected_pairs':pair_reports,'initial_cash':cash,'reserve_cash':reserve_cash,
                       'metrics':metrics(fold_rows,cash,config.periods_per_year)})
         cash=fold_rows[-1]['equity']; start=end
     return daily,pair_daily,folds,len(observations)-start
@@ -148,6 +179,7 @@ def main():
     p.add_argument('--allow-missing',action='store_true')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--max-pairs',type=int,default=2)
+    p.add_argument('--max-sleeve-fraction',type=float,help='maximum starting equity fraction allocated to any pair')
     p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal')
     p.add_argument('--volatility-floor',type=float,default=.0001,help='minimum formation volatility per bar for weighting')
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
@@ -197,14 +229,15 @@ def main():
                          max_pairs=args.max_pairs,max_q=args.max_q,metadata=metadata,allow_missing=args.allow_missing,
                          symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
                          screen_method=args.screen_method,max_distance=args.max_distance,
-                         allocation_method=args.allocation,volatility_floor=args.volatility_floor,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover)
+                         allocation_method=args.allocation,volatility_floor=args.volatility_floor,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,
+                         max_sleeve_fraction=args.max_sleeve_fraction)
         report={'input_sha256':file_hash(args.csv),'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
                 'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation_bars':args.formation,'test_size':args.test_size,'max_pairs':args.max_pairs,
-                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,
+                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
