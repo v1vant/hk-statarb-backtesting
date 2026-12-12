@@ -18,9 +18,11 @@ from .metadata import SymbolDay, read_metadata
 
 def _validate_universe_inputs(names, observations, formation, test_size, config, costs, max_q,
                               metadata, allow_missing, symbol_fees, open_observations, fdr_method,
-                              screen_method, max_distance, same_group=False):
+                              screen_method, max_distance, same_group=False, min_avg_turnover=0.0):
     """Validate shared universe inputs and return opens keyed by date."""
     if type(same_group) is not bool: raise ValueError('same_group must be a boolean')
+    if isinstance(min_avg_turnover,bool) or not isinstance(min_avg_turnover,(int,float)) or not math.isfinite(min_avg_turnover) or min_avg_turnover<0:
+        raise ValueError('min_avg_turnover must be finite and nonnegative')
     if (config.fill_at == 'open') != (open_observations is not None):
         raise ValueError('open fills require open observations; omit them for close fills')
     if costs.x_tax_schedule is not None or costs.y_tax_schedule is not None:
@@ -81,19 +83,33 @@ def _validate_universe_inputs(names, observations, formation, test_size, config,
             raise ValueError('metadata must cover every date and symbol exactly once')
     if same_group and (metadata is None or any(item.group is None for item in metadata.values())):
         raise ValueError('same-group screening requires complete per-symbol group metadata')
-    if (config.max_volume_fraction is not None or costs.impact_bps_at_full_volume) and (metadata is None or any(item.volume is None for item in metadata.values())):
-        raise ValueError('volume constraint or impact requires complete per-symbol volume metadata')
+    if (config.max_volume_fraction is not None or costs.impact_bps_at_full_volume or min_avg_turnover>0) and (metadata is None or any(item.volume is None for item in metadata.values())):
+        raise ValueError('volume constraint, impact or turnover filter requires complete per-symbol volume metadata')
     return opens_by_date
 
 
-def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, max_distance, _screen_cache=None, same_group=False):
+def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, max_distance, _screen_cache=None, same_group=False, min_avg_turnover=0.0):
     """Screen formation data and return eligible candidates in deterministic order."""
     # Missingness and membership are assessed only on the formation window.
     included=[]
     excluded={}
+    turnovers={} if min_avg_turnover>0 else None
     for ix,name in enumerate(names):
         reasons=[]
-        if any(values[ix] is None for _,values in train): reasons.append('missing_formation_price')
+        missing_price=any(values[ix] is None for _,values in train)
+        if missing_price: reasons.append('missing_formation_price')
+        if turnovers is not None:
+            if missing_price:
+                turnovers[name]=None
+            else:
+                notionals=[values[ix]*metadata[(day,name)].volume for day,values in train]
+                if any(not math.isfinite(value) for value in notionals):
+                    raise ValueError(f'formation turnover overflow for {name}')
+                try: average=math.fsum(value/len(notionals) for value in notionals)
+                except OverflowError: raise ValueError(f'formation turnover overflow for {name}') from None
+                if not math.isfinite(average): raise ValueError(f'formation turnover overflow for {name}')
+                turnovers[name]=average
+                if average<min_avg_turnover: reasons.append('below_min_avg_turnover')
         if metadata is not None and any(not metadata[(day,name)].eligible for day,_ in train):
             reasons.append('ineligible_in_formation')
         if same_group and len({metadata[(day,name)].group for day,_ in train})!=1:
@@ -130,7 +146,7 @@ def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, 
     pair_order={pair:index for index,pair in enumerate(combinations(included,2))}
     eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= threshold]
     eligible.sort(key=lambda r:(r[qfield],pair_order[(r['x'],r['y'])]))
-    return included,excluded,candidates,eligible
+    return included,excluded,candidates,eligible,turnovers
 
 
 def _backtest_selected(selected, names, train, test, config, costs, metadata, symbol_fees, opens_by_date, fold_id):
@@ -175,7 +191,7 @@ def _backtest_selected(selected, names, train, test, config, costs, metadata, sy
                       config, fold_costs, pair(train), liquidate=True)
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, same_group=False, _screen_cache=None):
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, same_group=False, min_avg_turnover=0.0, _screen_cache=None):
     """Choose at most one pair in each fold; remain in cash when none qualifies.
 
     All candidates are screened on the immediately preceding formation window.
@@ -186,13 +202,13 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     """
     opens_by_date=_validate_universe_inputs(names,observations,formation,test_size,config,costs,max_q,
                                            metadata,allow_missing,symbol_fees,open_observations,
-                                           fdr_method,screen_method,max_distance,same_group)
+                                           fdr_method,screen_method,max_distance,same_group,min_avg_turnover)
     rows, folds, cash, start = [], [], config.initial_cash, formation
     while len(observations) - start >= 3:
         end = min(start + test_size, len(observations))
         train, test = observations[start-formation:start], observations[start:end]
-        included,excluded,candidates,eligible=_screen_formation(
-            names,train,metadata,screen_method,fdr_method,max_q,max_distance,_screen_cache,same_group)
+        included,excluded,candidates,eligible,turnovers=_screen_formation(
+            names,train,metadata,screen_method,fdr_method,max_q,max_distance,_screen_cache,same_group,min_avg_turnover)
         selected = eligible[0] if eligible else None
         fold_id = len(folds) + 1
         if selected:
@@ -204,7 +220,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                      'y':selected['y'] if selected else ''} for row in result)
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],
                       'test_start':test[0][0], 'test_end':test[-1][0],
-                      'eligible_symbols':included, 'excluded_symbols':excluded, 'selected':selected, 'candidates':candidates,
+                      'eligible_symbols':included, 'excluded_symbols':excluded, 'formation_avg_turnover':turnovers,
+                      'selected':selected, 'candidates':candidates,
                       'same_group':same_group,'screen_method':screen_method,'fdr_method':fdr_method if screen_method=='cointegration' else None,
                       'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                       'metrics':metrics(result,cash,config.periods_per_year)})
@@ -219,6 +236,7 @@ def main():
     parser.add_argument('--opens',help='wide open-price CSV with the same dates and symbol columns')
     parser.add_argument('--metadata',help='complete per-date, per-symbol metadata CSV')
     parser.add_argument('--same-group',action='store_true',help='screen pairs only within stable formation-period metadata groups')
+    parser.add_argument('--min-avg-turnover',type=float,default=0.,help='minimum formation average daily close times share volume')
     parser.add_argument('--allow-missing',action='store_true',help='allow blank prices; selected-pair test gaps abort the run')
     parser.add_argument('--end-date',help='inclusive ISO evaluation cutoff; later price and metadata values ignored')
     parser.add_argument('--formation',type=int,default=200)
@@ -277,7 +295,7 @@ def main():
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule,impact_bps_at_full_volume=args.impact_bps)
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
-        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method,args.screen_method,args.max_distance,same_group=args.same_group)
+        rows,folds,tail=walk_forward_universe(names,data,args.formation,args.test_size,config,costs,args.max_q,metadata,args.allow_missing,symbol_fees,open_data,args.fdr_method,args.screen_method,args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover)
         metadata_digest=None
         if args.metadata:
             with open(args.metadata,'rb') as source:
@@ -292,7 +310,7 @@ def main():
                 'config':asdict(config),'costs':asdict(costs),
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                 'end_date':args.end_date,'input_start':data[0][0],'input_end':data[-1][0],
-                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'same_group':args.same_group,'screen_method':args.screen_method,'max_q':args.max_q if args.screen_method=='cointegration' else None,
+                'allow_missing':args.allow_missing,'symbols':names,'formation_bars':args.formation,'test_size':args.test_size,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'screen_method':args.screen_method,'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
                 'strategy':args.strategy,'signal_mode':args.signal_mode,'metrics':metrics(rows,config.initial_cash,config.periods_per_year),

@@ -76,9 +76,9 @@ class GroupScreeningTests(unittest.TestCase):
             long=os.path.join(d,'long.csv'); wide=os.path.join(d,'wide.csv'); meta=os.path.join(d,'meta.csv')
             candidates=os.path.join(d,'candidates.json')
             with open(long,'w',newline='') as f:
-                w=csv.writer(f); w.writerow(['date','symbol','close','eligible','shortable','lot','dividend','split','group'])
+                w=csv.writer(f); w.writerow(['date','symbol','close','eligible','shortable','lot','dividend','split','group','volume'])
                 for day,values in self.rows:
-                    for name,value in zip(self.names,values): w.writerow([day,name,value,1,1,1,0,1,self.groups[name]])
+                    for name,value in zip(self.names,values): w.writerow([day,name,value,1,1,1,0,1,self.groups[name],1000])
             subprocess.run([sys.executable,'-m','statarb.ingest','--csv',long,'--output',wide,'--metadata-output',meta,
                             '--source','synthetic','--price-basis','raw'],check=True,capture_output=True,text=True)
             # Import sorts symbols; preserve the resulting order for metadata validation.
@@ -88,7 +88,8 @@ class GroupScreeningTests(unittest.TestCase):
                 json.dump([{'id':'s','strategy':'spread','signal_mode':'reversion','lookback':10,'entry':1.2,'exit':.3}],f)
             def run(module,extra):
                 proc=subprocess.run([sys.executable,'-m',module,'--csv',wide,'--metadata',meta,'--same-group',
-                                     '--formation','80','--test-size','25','--screen-method','distance','--max-distance','1',*extra],capture_output=True,text=True)
+                                     '--formation','80','--test-size','25','--screen-method','distance','--max-distance','1',
+                                     '--min-avg-turnover','1',*extra],capture_output=True,text=True)
                 self.assertEqual(proc.returncode,0,proc.stderr)
             for module in ('statarb.universe','statarb.portfolio','statarb.nested_universe','statarb.universe_sensitivity'):
                 out=os.path.join(d,module+'.csv'); report=os.path.join(d,module+'.json')
@@ -99,6 +100,7 @@ class GroupScreeningTests(unittest.TestCase):
                 run(module,extra)
                 with open(report) as f: data=json.load(f)
                 self.assertTrue(data['same_group'],module)
+                self.assertEqual(data['min_avg_turnover'],1,module)
             with open(meta,'r',newline='') as f: records=list(csv.reader(f))
             records[1][-1]=''
             with open(meta,'w',newline='') as f: csv.writer(f).writerows(records)
