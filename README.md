@@ -182,6 +182,19 @@ The report records every candidate's validation result, selection, dates, fit, c
 
 Nested selection is **not** automatic pair selection, an overfitting correction, or proof of an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
 
+## Passive benchmark
+
+To compare a fixed pair's backtest against a long-only buy-and-hold allocation, use the same price file and start on the strategy result's first date:
+
+```bash
+python3 -m statarb.benchmark --csv prices.csv --start-date 2024-01-02 \
+  --end-date 2024-12-31 --x-weight 0.5 --output /tmp/benchmark.csv
+python3 -m statarb.bootstrap --csv results.csv --initial-equity 1000000 \
+  --compare /tmp/benchmark.csv --compare-initial-equity 1000000 --output /tmp/comparison.json
+```
+
+The benchmark buys x and y at the first close using the stated fractions of initial capital, with proportional entry fees reserved inside each allocation. It holds fractional shares, applies supplied subsequent splits and cash dividends, and retains dividends as cash without reinvestment. It neither receives the first bar's dividend nor pays hypothetical final-sale costs. Common or leg-specific fee schedules and commission/slippage assumptions can be supplied as in the pair command. Its output works with the bootstrap and exposure reports; the bootstrap requires exactly matching dates. Match the date range, initial equity, data and assumptions deliberately. This long-only benchmark has different market exposure from a long-short strategy; it is a reference, not a market-neutral control or a risk-matched comparison. First-close benchmark entries can also differ in timing from strategy open fills. No interest, withholding, rights or other complex actions are modeled.
+
 ## Exposure and drawdown report
 
 Inspect marked positions in a completed pair, walk-forward, or universe daily result:
