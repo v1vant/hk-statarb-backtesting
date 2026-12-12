@@ -16,15 +16,10 @@ from .fees import TaxSchedule, read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
 
 
-def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, _screen_cache=None):
-    """Choose at most one pair in each fold; remain in cash when none qualifies.
-
-    All candidates are screened on the immediately preceding formation window.
-    Choose the lowest adjusted p-value or normalized-price distance, with input order as tie-breaker,
-    requiring a successful test and positive OLS hedge ratio. Folds are isolated,
-    and positions are closed at the selected fill on the final bar. A final tail shorter
-    than three bars is explicitly reported, not tested.
-    """
+def _validate_universe_inputs(names, observations, formation, test_size, config, costs, max_q,
+                              metadata, allow_missing, symbol_fees, open_observations, fdr_method,
+                              screen_method, max_distance):
+    """Validate shared universe inputs and return opens keyed by date."""
     if (config.fill_at == 'open') != (open_observations is not None):
         raise ValueError('open fills require open observations; omit them for close fills')
     if costs.x_tax_schedule is not None or costs.y_tax_schedule is not None:
@@ -85,84 +80,112 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
             raise ValueError('metadata must cover every date and symbol exactly once')
     if (config.max_volume_fraction is not None or costs.impact_bps_at_full_volume) and (metadata is None or any(item.volume is None for item in metadata.values())):
         raise ValueError('volume constraint or impact requires complete per-symbol volume metadata')
+    return opens_by_date
+
+
+def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, max_distance, _screen_cache=None):
+    """Screen formation data and return eligible candidates in deterministic order."""
+    # Missingness and membership are assessed only on the formation window.
+    included=[]
+    excluded={}
+    for ix,name in enumerate(names):
+        reasons=[]
+        if any(values[ix] is None for _,values in train): reasons.append('missing_formation_price')
+        if metadata is not None and any(not metadata[(day,name)].eligible for day,_ in train):
+            reasons.append('ineligible_in_formation')
+        if reasons: excluded[name]=reasons
+        else: included.append(name)
+    if len(included) >= 2:
+        indices=[names.index(name) for name in included]
+        factors=[1.0]*len(indices)
+        screen_train=[]
+        for day,values in train:
+            for j,idx in enumerate(indices):
+                if metadata is not None: factors[j] *= metadata[(day,names[idx])].split
+            screen_train.append((day,[values[idx]*factors[j] for j,idx in enumerate(indices)]))
+        # Private, run-local cache used by nested selection. The complete
+        # formation input (including split adjustments) is part of the key.
+        key=(screen_method,tuple(included),tuple((day,tuple(values)) for day,values in screen_train)) if _screen_cache is not None else None
+        if _screen_cache is not None and key in _screen_cache:
+            candidates=deepcopy(_screen_cache[key])
+        else:
+            candidates=screen(included, screen_train) if screen_method=='cointegration' else distance_screen(included, screen_train)
+            if _screen_cache is not None: _screen_cache[key]=deepcopy(candidates)
+    else:
+        candidates = []
+    qfield='p_adjusted_'+fdr_method if screen_method=='cointegration' else 'distance'
+    threshold=max_q if screen_method=='cointegration' else max_distance
+    pair_order={pair:index for index,pair in enumerate(combinations(included,2))}
+    eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= threshold]
+    eligible.sort(key=lambda r:(r[qfield],pair_order[(r['x'],r['y'])]))
+    return included,excluded,candidates,eligible
+
+
+def _backtest_selected(selected, names, train, test, config, costs, metadata, symbol_fees, opens_by_date, fold_id):
+    """Backtest one selected pair, failing on missing selected-pair execution data."""
+    ix, iy = names.index(selected['x']), names.index(selected['y'])
+    fold_costs=costs
+    if symbol_fees is not None:
+        fold_costs=replace(costs,x_tax_schedule=symbol_fees[selected['x']],y_tax_schedule=symbol_fees[selected['y']])
+        try:
+            fold_costs.validate_date(test[0][0])
+        except ValueError as exc:
+            raise ValueError(f'fee schedule for selected pair {selected["x"]}/{selected["y"]} in fold {fold_id}: {exc}') from exc
+    # Do not substitute another pair using knowledge of missing future prices.
+    # Abort instead of inventing a mark, fill, or liquidation.
+    for day,values in test:
+        for index in (ix,iy):
+            if values[index] is None:
+                raise ValueError(f'missing test price for selected {names[index]} on {day}; cannot value or execute fold {fold_id}')
+            if opens_by_date is not None and opens_by_date[day][index] is None:
+                raise ValueError(f'missing test open for selected {names[index]} on {day}; cannot execute fold {fold_id}')
+    def pair(source):
+        result=[]
+        for day,values in source:
+            x_open,y_open=(opens_by_date[day][ix],opens_by_date[day][iy]) if opens_by_date is not None else (None,None)
+            if metadata is None:
+                result.append(Bar(day, values[ix], values[iy],x_open=x_open,y_open=y_open))
+            else:
+                x,y=metadata[(day,names[ix])],metadata[(day,names[iy])]
+                result.append(Bar(day,values[ix],values[iy],
+                                  x_shortable=x.shortable,y_shortable=y.shortable,
+                                  x_dividend=x.dividend,y_dividend=y.dividend,
+                                  x_split=x.split,y_split=y.split,
+                                  x_entry_allowed=x.eligible,y_entry_allowed=y.eligible,
+                                  x_lot=x.lot,y_lot=y.lot,
+                                  x_borrow_limit=x.borrow_limit,y_borrow_limit=y.borrow_limit,
+                                  x_borrow_bps=x.borrow_bps,y_borrow_bps=y.borrow_bps,
+                                  x_recall=x.recall or False,y_recall=y.recall or False,
+                                  x_volume=x.volume,y_volume=y.volume,
+                                  x_open=x_open,y_open=y_open))
+        return result
+    return backtest(pair(test), selected['alpha'], selected['beta'],
+                      config, fold_costs, pair(train), liquidate=True)
+
+
+def walk_forward_universe(names, observations, formation, test_size, config, costs, max_q=0.05, metadata=None, allow_missing=False, symbol_fees=None, open_observations=None, fdr_method='bh', screen_method='cointegration', max_distance=.01, *, _screen_cache=None):
+    """Choose at most one pair in each fold; remain in cash when none qualifies.
+
+    All candidates are screened on the immediately preceding formation window.
+    Choose the lowest adjusted p-value or normalized-price distance, with input order as tie-breaker,
+    requiring a successful test and positive OLS hedge ratio. Folds are isolated,
+    and positions are closed at the selected fill on the final bar. A final tail shorter
+    than three bars is explicitly reported, not tested.
+    """
+    opens_by_date=_validate_universe_inputs(names,observations,formation,test_size,config,costs,max_q,
+                                           metadata,allow_missing,symbol_fees,open_observations,
+                                           fdr_method,screen_method,max_distance)
     rows, folds, cash, start = [], [], config.initial_cash, formation
     while len(observations) - start >= 3:
         end = min(start + test_size, len(observations))
         train, test = observations[start-formation:start], observations[start:end]
-        # Missingness and membership are assessed only on the formation window.
-        included=[]
-        excluded={}
-        for ix,name in enumerate(names):
-            reasons=[]
-            if any(values[ix] is None for _,values in train): reasons.append('missing_formation_price')
-            if metadata is not None and any(not metadata[(day,name)].eligible for day,_ in train):
-                reasons.append('ineligible_in_formation')
-            if reasons: excluded[name]=reasons
-            else: included.append(name)
-        if len(included) >= 2:
-            indices=[names.index(name) for name in included]
-            factors=[1.0]*len(indices)
-            screen_train=[]
-            for day,values in train:
-                for j,idx in enumerate(indices):
-                    if metadata is not None: factors[j] *= metadata[(day,names[idx])].split
-                screen_train.append((day,[values[idx]*factors[j] for j,idx in enumerate(indices)]))
-            # Private, run-local cache used by nested selection. The complete
-            # formation input (including split adjustments) is part of the key.
-            key=(screen_method,tuple(included),tuple((day,tuple(values)) for day,values in screen_train)) if _screen_cache is not None else None
-            if _screen_cache is not None and key in _screen_cache:
-                candidates=deepcopy(_screen_cache[key])
-            else:
-                candidates=screen(included, screen_train) if screen_method=='cointegration' else distance_screen(included, screen_train)
-                if _screen_cache is not None: _screen_cache[key]=deepcopy(candidates)
-        else:
-            candidates = []
-        qfield='p_adjusted_'+fdr_method if screen_method=='cointegration' else 'distance'
-        threshold=max_q if screen_method=='cointegration' else max_distance
-        pair_order={pair:index for index,pair in enumerate(combinations(included,2))}
-        eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= threshold]
-        eligible.sort(key=lambda r:(r[qfield],pair_order[(r['x'],r['y'])]))
+        included,excluded,candidates,eligible=_screen_formation(
+            names,train,metadata,screen_method,fdr_method,max_q,max_distance,_screen_cache)
         selected = eligible[0] if eligible else None
         fold_id = len(folds) + 1
         if selected:
-            ix, iy = names.index(selected['x']), names.index(selected['y'])
-            fold_costs=costs
-            if symbol_fees is not None:
-                fold_costs=replace(costs,x_tax_schedule=symbol_fees[selected['x']],y_tax_schedule=symbol_fees[selected['y']])
-                try:
-                    fold_costs.validate_date(test[0][0])
-                except ValueError as exc:
-                    raise ValueError(f'fee schedule for selected pair {selected["x"]}/{selected["y"]} in fold {fold_id}: {exc}') from exc
-            # Do not substitute another pair using knowledge of missing future prices.
-            # Abort instead of inventing a mark, fill, or liquidation.
-            for day,values in test:
-                for index in (ix,iy):
-                    if values[index] is None:
-                        raise ValueError(f'missing test price for selected {names[index]} on {day}; cannot value or execute fold {fold_id}')
-                    if opens_by_date is not None and opens_by_date[day][index] is None:
-                        raise ValueError(f'missing test open for selected {names[index]} on {day}; cannot execute fold {fold_id}')
-            def pair(source):
-                result=[]
-                for day,values in source:
-                    x_open,y_open=(opens_by_date[day][ix],opens_by_date[day][iy]) if opens_by_date is not None else (None,None)
-                    if metadata is None:
-                        result.append(Bar(day, values[ix], values[iy],x_open=x_open,y_open=y_open))
-                    else:
-                        x,y=metadata[(day,names[ix])],metadata[(day,names[iy])]
-                        result.append(Bar(day,values[ix],values[iy],
-                                          x_shortable=x.shortable,y_shortable=y.shortable,
-                                          x_dividend=x.dividend,y_dividend=y.dividend,
-                                          x_split=x.split,y_split=y.split,
-                                          x_entry_allowed=x.eligible,y_entry_allowed=y.eligible,
-                                          x_lot=x.lot,y_lot=y.lot,
-                                          x_borrow_limit=x.borrow_limit,y_borrow_limit=y.borrow_limit,
-                                          x_borrow_bps=x.borrow_bps,y_borrow_bps=y.borrow_bps,
-                                          x_recall=x.recall or False,y_recall=y.recall or False,
-                                          x_volume=x.volume,y_volume=y.volume,
-                                          x_open=x_open,y_open=y_open))
-                return result
-            result = backtest(pair(test), selected['alpha'], selected['beta'],
-                              replace(config, initial_cash=cash), fold_costs, pair(train), liquidate=True)
+            result=_backtest_selected(selected,names,train,test,replace(config,initial_cash=cash),
+                                      costs,metadata,symbol_fees,opens_by_date,fold_id)
         else:
             result = flat_rows((day for day,_ in test),cash)
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',

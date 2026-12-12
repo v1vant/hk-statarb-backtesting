@@ -368,6 +368,23 @@ Each outer formation window is divided into inner formation and validation. For 
 
 The report contains each validation pair, screening candidates, score, selected strategy, outer screen, dates and fold metrics. Both distance and optional cointegration screens are supported, along with cutoff, metadata, open-price, symbol-fee, borrow, volume and impact options; see `--help`. The output works with the trade ledger and other daily reports. This is one selected pair and one selected strategy per fold, not a multi-pair portfolio. It does not correct for trying many universes, candidates or research configurations, and repeatedly using outer results for tuning consumes them. Reserve a separate final holdout. Missing selected-pair test prices or unusable required volume abort the run rather than selecting a different pair using future information.
 
+### Multi-pair portfolio
+
+`statarb.portfolio` selects up to a predeclared number of disjoint pairs in each formation window and allocates equal capital to each selected pair for the following fold:
+
+```bash
+python3 -m statarb.portfolio --csv /tmp/universe.csv --screen-method distance \
+  --max-distance 0.01 --max-pairs 2 --formation 200 --test-size 63 \
+  --output /tmp/portfolio.csv --pair-daily /tmp/pair-sleeves.csv \
+  --trades /tmp/portfolio-trades.csv --report /tmp/portfolio-report.json
+```
+
+The runner screens the whole eligible formation universe, ranks qualifying pairs by the chosen distance or adjusted cointegration p-value, then greedily accepts pairs whose symbols have not already been selected. Exact score ties follow input column order. This greedy selection is not a globally optimal matching algorithm. Each chosen pair receives the same fraction of the fold's starting equity in an isolated sleeve; it trades independently, starts flat, and liquidates on the fold's final fill. Sleeve equity is summed each day and carried to the next fold. A fold with no qualifying pairs stays in cash; a one- or two-bar terminal tail is reported as untested.
+
+The portfolio daily CSV contains aggregate equity, cash, costs and open-pair count and can be used with the bootstrap and market-exposure reports. The pair-daily CSV contains individual sleeve records and repeated dates, so it must not be passed directly to tools expecting one row per date. Use `--trades` for a combined per-sleeve ledger, or split pair-daily by `pair_id` before using pair-specific tools. The JSON report records screening candidates, selected pairs, sleeve allocations and fold metrics. Metadata, open fills, dated symbol fees, volume constraints, borrow and impact options follow the universe runner; missing selected-pair test data abort the run rather than trigger re-selection.
+
+Equal isolated sleeves are a simplifying assumption: unused capital is not reallocated during a fold, positions are not netted across sleeves, and shared margin, cash financing, portfolio-level risk limits and cross-subsidy are not modeled. Insolvency in any sleeve stops the run even if other sleeves have positive equity. Disjoint symbols do not guarantee independent risk. Select the universe, thresholds, allocation rule and parameters before testing a separate holdout.
+
 ### Optional execution constraints
 
 For a preselected pair, `--lot-x 100 --lot-y 500` rounds each entry toward zero to whole board lots. If either constrained leg rounds to zero, the entire entry is rejected. Optional `x_shortable` and `y_shortable` CSV columns accept `true`/`false` or `1`/`0`; missing columns default to true. A false flag prevents a new entry that would short that leg; closing an existing position is still permitted. The output records `short_unavailable` or `below_board_lot` in `reject_reason` when an entry is rejected. Flags must be available before the simulated fill; they model user-supplied availability, not proof of a locate. Changes to `shortable` or a quantity limit alone do not recall an existing position.
