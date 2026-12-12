@@ -22,6 +22,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     and positions are closed at each scheduled final close. A final tail shorter
     than three bars is explicitly reported, not tested.
     """
+    if config.fill_at != 'close':
+        raise ValueError('universe workflow currently supports close fills only')
     if len(names) < 2 or len(set(names)) != len(names) or any(not name for name in names):
         raise ValueError('at least two unique nonempty names required')
     if not isinstance(formation, int) or not isinstance(test_size, int) or formation < max(20, config.lookback) or test_size < 3:
@@ -103,7 +105,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
             result = backtest(pair(test), selected['alpha'], selected['beta'],
                               replace(config, initial_cash=cash), costs, pair(train), liquidate=True)
         else:
-            result = [{'date':day, 'x_price':None, 'y_price':None, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
+            result = [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None, 'equity_before_trade':cash, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
                        'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
                       for day, _ in test]
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',

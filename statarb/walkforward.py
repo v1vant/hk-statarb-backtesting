@@ -7,7 +7,7 @@ def walk_forward(bars, formation, test_size, config, costs):
     """Return (daily rows, fold summaries, untested tail count).
 
     Every fold refits on the immediately preceding `formation` bars. Test windows
-    do not overlap, begin flat, liquidate at their scheduled final close, and pass
+    do not overlap, begin flat, liquidate at the chosen fill on their scheduled final bar, and pass
     their net ending capital to the next fold. A tail shorter than three bars is
     left untested, rather than being fitted or silently credited as a return.
     """

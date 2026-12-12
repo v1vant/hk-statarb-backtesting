@@ -14,5 +14,6 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: python -m statarb --output /tmp/results.csv
       - run: python -m statarb --strategy ratio --walk-forward-bars 63 --output /tmp/walk.csv
+      - run: python -m statarb --fill-at open --walk-forward-bars 63 --output /tmp/open.csv
       - run: python -m pip install -r requirements-research.txt
       - run: python -m unittest discover -s tests -v

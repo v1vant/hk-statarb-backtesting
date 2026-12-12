@@ -9,9 +9,10 @@ python3 -m unittest discover -s tests -v
 python3 -m statarb --strategy spread --output results.csv
 python3 -m statarb --strategy ratio --output ratio-results.csv
 python3 -m statarb --walk-forward-bars 63 --output walk-forward.csv
+python3 -m statarb --fill-at open --output open-results.csv
 ```
 
-The default dataset is **synthetic**, generated locally with a fixed seed. The program prints formation and test dates, fitted parameters and performance statistics; the output CSV contains daily raw prices, equity, cash, positions, signals, turnover and costs. No external packages or data downloads are needed.
+The default dataset is **synthetic**, generated locally with a fixed seed. Its opens equal the preceding close, so it does not model opening gaps. The program prints formation and test dates, fitted parameters and performance statistics; the output CSV contains daily raw prices, equity, cash, positions, signals, turnover and costs. No external packages or data downloads are needed.
 
 For real data, supply a CSV containing synchronized daily close observations in ascending ISO date order:
 
@@ -63,9 +64,23 @@ python3 -m statarb --strategy ratio --signal-mode reversion --walk-forward-bars 
 
 The universe command also accepts `--signal-mode`; it still uses the same cointegration-based pair screen even for momentum. No result establishes profitability, and comparing variants on a final holdout would consume that holdout.
 
-The first `--formation` observations are training/warm-up only; all remaining observations are out of sample. On each test bar, the signal uses the preceding close and rolling observations through that close; the next close is the assumed fill. The fill bar's close-to-close move before the fill is not earned by the new position. Holdings remain fixed shares until an exit except for supplied splits, and open holdings are marked at the final close rather than forcibly liquidated. The latter means terminal liquidation costs are excluded. Orders execute as atomic full pairs, with fractional shares by default; cash, short proceeds, fixed-share P&L, costs and short borrow are tracked. There is no margin or interest model. Costs may reduce exposure slightly below the stated gross fraction.
+The first `--formation` observations are training/warm-up only; all remaining observations are out of sample. On each test bar, the signal uses the preceding close and rolling observations through that close. The default assumes a fill at the next close; the optional pair-only open mode is described below. A new position does not earn price movement before its fill. Holdings remain fixed shares until an exit except for supplied splits, and open holdings are marked at the final close rather than forcibly liquidated. The latter means terminal liquidation costs are excluded. Orders execute as atomic full pairs, with fractional shares by default; cash, short proceeds, fixed-share P&L, costs and short borrow are tracked. There is no margin or interest model. Costs may reduce exposure slightly below the stated gross fraction.
 
 Metrics include total return, annualized sample volatility, zero-risk-free Sharpe, maximum drawdown including initial capital, turnover, fees and borrow. Annualization assumes 252 bars. They are descriptive, not evidence of profitability. Formation and parameter selection must remain separate from evaluation; a single split alone is not sufficient. Optional screening and walk-forward evaluation are described below; they do not prove significance or profitability.
+
+### Next-open execution for preselected pairs
+
+Add `--fill-at open` to the pair command to use the following bar's open rather than its close. A real pair CSV must include `x_open` and `y_open` alongside `date,x,y`; all test rows need positive opens for both legs. Formation-only rows may leave opens blank. Prices are raw and in the same units as the closes:
+
+```csv
+date,x,y,x_open,y_open
+2024-01-02,100,90,99,91
+2024-01-03,101,89,100,90
+```
+
+An entry's quantities are determined using the previous close, adjusted for any supplied split effective before the open. This avoids sizing from the future opening price. The order then fills at the supplied open, with transaction costs, and the remaining position is marked at the day's close. Existing positions receive the overnight move before an open exit; new positions receive only the subsequent intraday move. The actual gross exposure at the open can differ from the configured target after an overnight gap. Borrow is still approximated using prior-close short value per bar, with no separate intraday financing model. Daily output records raw closing marks, reference fill prices and pre-trade equity separately.
+
+These are idealized full fills at the published open: auction eligibility, spread, depth, partial fills, price limits and order timing are not modeled. An exit at a scheduled fold boundary occurs at the final bar's selected fill (open in this mode). The universe workflow currently supports next-close fills only. Compare modes only on suitable point-in-time open and close data; a historical opening price does not guarantee a fill.
 
 ### Optional risk controls
 
@@ -75,7 +90,7 @@ Both pair and universe commands accept `--stop-z`, `--max-holding-bars` and `--c
 python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 3 --output /tmp/risk-example.csv
 ```
 
-`stop-z` must exceed the entry threshold. It closes a long spread when the prior-close z-score is at or below `-stop-z`, or a short spread when it is at or above `stop-z`. Like the ordinary signal, the stop executes at the **next** close; it is not an intraday stop, price limit or guaranteed maximum loss. `max-holding-bars` is the maximum number of close-to-close intervals held: a position entered at one close with a limit of one is closed at the next close, even if the z-score cannot be computed. `cooldown-bars` blocks new entries for that many full bars immediately after any exit; its countdown advances even when no entry signal appears. Signals blocked by cooldown are recorded in `reject_reason`.
+`stop-z` must exceed the entry threshold. It closes a long spread when the prior-close z-score is at or below `-stop-z`, or a short spread when it is at or above `stop-z`. Like the ordinary signal, the stop executes at the next selected fill (open or close); it is not an intraday stop, price limit or guaranteed maximum loss. `max-holding-bars` is the maximum number of fill-to-fill bar intervals held: with a limit of one, an entry at one bar’s selected fill closes at the next bar’s selected fill, even if the z-score cannot be computed. `cooldown-bars` blocks new entries for that many full bars immediately after any exit; its countdown advances even when no entry signal appears. Signals blocked by cooldown are recorded in `reject_reason`.
 
 `exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. For momentum, an adverse gap may trigger both the z-stop and the normal exit; the z-stop takes priority. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
 
@@ -101,13 +116,13 @@ python3 -m statarb --entry 1.2 --max-holding-bars 20 --output /tmp/daily.csv
 python3 -m statarb.trades --csv /tmp/daily.csv --output /tmp/trades.csv
 ```
 
-The ledger groups each flat-to-position entry through its exit, recording direction, pair, fold, raw entry and end prices, initial shares, holding intervals, turnover, fees, borrow, dividends, price P&L and net P&L. Entry equity is measured immediately before entry costs; `return_on_equity` divides net P&L by that equity, not by gross exposure. Open positions are included as `open`, marked at the final close without hypothetical exit costs; closed-trade statistics exclude them. The command prints counts, win rate, average closed P&L and profit factor; win rate is null when there are no closed trades, and profit factor is null when there are no losing trades. The decomposition `price_pnl = net_pnl + fees + borrow - dividends` follows this engine's accounting and assumes no external cash flows.
+The ledger groups each flat-to-position entry through its exit, recording direction, pair, fold, raw entry and end prices, initial shares, holding intervals, turnover, fees, borrow, dividends, price P&L and net P&L. Entry equity is measured at the entry fill, immediately before entry costs; `return_on_equity` divides net P&L by that equity, not by gross exposure. Open positions are included as `open`, marked at the final close without hypothetical exit costs; closed-trade statistics exclude them. The command prints counts, win rate, average closed P&L and profit factor; win rate is null when there are no closed trades, and profit factor is null when there are no losing trades. The decomposition `price_pnl = net_pnl + fees + borrow - dividends` follows this engine's accounting and assumes no external cash flows.
 
-Daily results must come from the current framework version and contain raw `x_price` and `y_price`; rerun older backtests before exporting a ledger. The tool checks position transitions and dates but is not a substitute for broker-level execution records. Quantities are entry quantities; splits may change later holdings, which remain visible in the daily CSV. Open trades are not forcibly closed for reporting.
+Daily results must come from the current framework version and contain raw closing marks, fill prices and pre-trade equity; rerun older backtests before exporting a ledger. The tool checks position transitions and dates but is not a substitute for broker-level execution records. Quantities are entry quantities; splits may change later holdings, which remain visible in the daily CSV. Open trades are not forcibly closed for reporting.
 
 ## Walk-forward evaluation
 
-Pass `--walk-forward-bars 63` to refit the spread model every 63 test bars using the immediately preceding formation window. Folds start flat, liquidate at the scheduled final close (with costs), carry net capital forward, and do not overlap. An ending fragment of one or two bars is omitted and reported as `untested_tail_bars`. Formation may include earlier test periods, but never the current or future test period. For `ratio`, the same folds are used without OLS. JSON output reports every training/test date range, fit, and fold metrics. The last partial fold can be shorter than requested, provided it has at least three bars. Parameters and pair selection must themselves be chosen without inspecting these evaluation folds; for automatic per-fold pair screening, use the universe workflow below.
+Pass `--walk-forward-bars 63` to refit the spread model every 63 test bars using the immediately preceding formation window. Folds start flat, liquidate at the scheduled final bar’s selected fill (with costs), carry net capital forward, and do not overlap. An ending fragment of one or two bars is omitted and reported as `untested_tail_bars`. Formation may include earlier test periods, but never the current or future test period. For `ratio`, the same folds are used without OLS. JSON output reports every training/test date range, fit, and fold metrics. The last partial fold can be shorter than requested, provided it has at least three bars. Parameters and pair selection must themselves be chosen without inspecting these evaluation folds; for automatic per-fold pair screening, use the universe workflow below.
 
 ## Pair screening (optional)
 
@@ -130,7 +145,7 @@ python -m statarb.universe --csv /tmp/universe.csv --formation 200 --test-size 6
   --max-q 0.05 --output /tmp/universe-results.csv --report /tmp/universe-report.json
 ```
 
-Each fold screens only the preceding formation window, selects the lowest BH-adjusted p-value at or below `--max-q` among successful tests with a positive hedge ratio, and stays in cash if no pair qualifies. Candidates tied on adjusted p-value keep column order. The same input column ordering determines test direction. Each fold starts flat and closes at its final close; net capital carries forward. CSV rows identify the selected pair; the JSON report contains every candidate, fit, dates, parameters, costs and a SHA-256 hash of the source CSV. Reserve a separate final holdout and make all choices about the universe, screening, thresholds and parameters before examining it. The wide CSV has a fixed set of symbol columns. By default it requires a complete positive price grid; the optional sparse-price mode below accepts blank observations. Neither mode eliminates survivorship bias.
+Each fold screens only the preceding formation window, selects the lowest BH-adjusted p-value at or below `--max-q` among successful tests with a positive hedge ratio, and stays in cash if no pair qualifies. Candidates tied on adjusted p-value keep column order. The same input column ordering determines test direction. Each universe fold starts flat and closes at its final close; net capital carries forward. CSV rows identify the selected pair; the JSON report contains every candidate, fit, dates, parameters, costs and a SHA-256 hash of the source CSV. Reserve a separate final holdout and make all choices about the universe, screening, thresholds and parameters before examining it. The wide CSV has a fixed set of symbol columns. By default it requires a complete positive price grid; the optional sparse-price mode below accepts blank observations. Neither mode eliminates survivorship bias.
 
 ### Optional execution constraints
 

@@ -11,7 +11,7 @@ FIELDS=('entry_date','end_date','status','direction','fold','x','y',
         'entry_x_price','entry_y_price','end_x_price','end_y_price',
         'entry_qx','entry_qy','holding_bars','entry_equity','end_equity',
         'turnover','fees','borrow','dividends','price_pnl','net_pnl','return_on_equity','exit_reason')
-REQUIRED={'date','x_price','y_price','equity','qx','qy','state','turnover','fees','borrow','dividend','exit_reason'}
+REQUIRED={'date','x_price','y_price','x_fill','y_fill','equity_before_trade','equity','qx','qy','state','turnover','fees','borrow','dividend','exit_reason'}
 
 
 def _number(row,field,allow_blank=False):
@@ -26,7 +26,7 @@ def _number(row,field,allow_blank=False):
 def trade_ledger(rows):
     """Return independent round trips and any marked-open trade.
 
-    Entry equity is reconstructed before entry fees; net P&L includes fees,
+    Entry equity is recorded before entry fees; net P&L includes fees,
     borrow and dividends. No same-bar reversal, external cash flows, or
     overlapping trades are supported by the underlying engine.
     """
@@ -62,11 +62,13 @@ def trade_ledger(rows):
             raise ValueError(f'nonzero activity while flat on {day}')
         if current is None and state:
             if turnover <= 0: raise ValueError(f'entry missing turnover on {day}')
-            xp=_number(row,'x_price'); yp=_number(row,'y_price')
+            xp=_number(row,'x_fill'); yp=_number(row,'y_fill')
             if xp<=0 or yp<=0: raise ValueError(f'invalid entry prices on {day}')
+            entry_equity=_number(row,'equity_before_trade')
+            if entry_equity<=0: raise ValueError(f'invalid entry equity on {day}')
             current={'entry_date':day,'entry_index':index,'direction':int(state),'fold':fold,'x':x,'y':y,
                      'entry_x_price':xp,'entry_y_price':yp,'entry_qx':qx,'entry_qy':qy,
-                     'entry_equity':equity+fees,'turnover':0.0,'fees':0.0,'borrow':0.0,'dividends':0.0}
+                     'entry_equity':entry_equity,'turnover':0.0,'fees':0.0,'borrow':0.0,'dividends':0.0}
         if current is not None:
             current['turnover']+=turnover
             current['fees']+=fees
@@ -74,7 +76,8 @@ def trade_ledger(rows):
             current['dividends']+=dividend
             if state==0 or index==len(rows)-1:
                 if state==0 and turnover <= 0: raise ValueError(f'exit missing turnover on {day}')
-                xp=_number(row,'x_price'); yp=_number(row,'y_price')
+                xp=_number(row,'x_fill' if state==0 else 'x_price')
+                yp=_number(row,'y_fill' if state==0 else 'y_price')
                 if xp<=0 or yp<=0: raise ValueError(f'invalid end prices on {day}')
                 net=equity-current['entry_equity']
                 ledger.append({'entry_date':current['entry_date'],'end_date':day,

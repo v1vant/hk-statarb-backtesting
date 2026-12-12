@@ -1,6 +1,6 @@
 # Research guide and development roadmap
 
-This document is a practical starting point for a research process, not a claim of trading profitability. The framework is a close-to-close simulator; it cannot establish live execution feasibility.
+This document is a practical starting point for a research process, not a claim of trading profitability. The framework is a daily-bar simulator with idealized close or pair-only open fills; it cannot establish live execution feasibility.
 
 ## Repeatable research process
 
@@ -22,7 +22,7 @@ Consult the original sources and broker documentation for the relevant period; r
 
 ## What is and is not implemented
 
-Implemented: spread and ratio models with mean-reversion or relative-breakout signal modes, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata, a trade ledger reconciled to daily equity, and fixed-block bootstrap summaries for one or two aligned equity curves. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+Implemented: next-close fills and optional next-open fills for preselected pairs; spread and ratio models with mean-reversion or relative-breakout signal modes, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata, a trade ledger reconciled to daily equity, and fixed-block bootstrap summaries for one or two aligned equity curves. All examples are synthetic. See the README for exact timing and liquidation assumptions.
 
 Priority extensions:
 

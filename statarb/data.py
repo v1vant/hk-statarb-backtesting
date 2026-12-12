@@ -15,9 +15,13 @@ def read_csv(path):
             return value in ('true', '1')
         def number(row, name, default):
             return float(row[name]) if name in row else default
+        def optional_price(row, name):
+            value=row.get(name)
+            return None if value is None or not value.strip() else float(value)
         bars=[Bar(r['date'],float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable'),
                   number(r,'x_dividend',0.0),number(r,'y_dividend',0.0),
-                  number(r,'x_split',1.0),number(r,'y_split',1.0)) for r in reader]
+                  number(r,'x_split',1.0),number(r,'y_split',1.0),
+                  x_open=optional_price(r,'x_open'),y_open=optional_price(r,'y_open')) for r in reader]
     validate(bars)
     return bars
 
@@ -26,6 +30,9 @@ def synthetic(n=500, seed=42):
     while len(out)<n:
         if day.weekday()<5:
             x=max(5,x+rng.gauss(0,0.7)); residual=0.8*residual+rng.gauss(0,1)
-            out.append(Bar(day.isoformat(),x,10+1.2*x+residual))
+            y=10+1.2*x+residual
+            # Synthetic opens equal the previous close; this is not real gap data.
+            x_open,y_open=(out[-1].x,out[-1].y) if out else (x,y)
+            out.append(Bar(day.isoformat(),x,y,x_open=x_open,y_open=y_open))
         day+=timedelta(days=1)
     return out

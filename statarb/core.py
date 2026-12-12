@@ -22,6 +22,8 @@ class Bar:
     y_entry_allowed: bool = True
     x_lot: int | None = None
     y_lot: int | None = None
+    x_open: float | None = None
+    y_open: float | None = None
 
 @dataclass(frozen=True)
 class Costs:
@@ -70,11 +72,14 @@ class Config:
     max_holding_bars: int | None = None
     cooldown_bars: int = 0
     signal_mode: str = "reversion"
+    fill_at: str = "close"
     def __post_init__(self):
         if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.fill_at not in ('close','open'):
+            raise ValueError('fill_at must be close or open')
         if self.signal_mode not in ('reversion','momentum'):
             raise ValueError('signal_mode must be reversion or momentum')
         if self.stop_z is not None and (not isfinite(self.stop_z) or self.stop_z <= self.entry):
@@ -87,6 +92,7 @@ class Config:
 def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
     if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
+    if any(any(v is not None and (not isfinite(v) or v <= 0) for v in (b.x_open,b.y_open)) for b in bars): raise ValueError('open prices must be positive and finite')
     if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed)) for b in bars): raise ValueError('entry and shortability flags must be booleans')
     if any(any(lot is not None and (type(lot) is not int or lot <= 0) for lot in (b.x_lot,b.y_lot)) for b in bars): raise ValueError('per-bar lots must be positive integers')
     if any(not all(isfinite(v) and v >= 0 for v in (b.x_dividend,b.y_dividend)) or not all(isfinite(v) and v > 0 for v in (b.x_split,b.y_split)) for b in bars):
@@ -117,13 +123,15 @@ def fit_ols(bars: Sequence[Bar]):
     return my-beta*mx, beta
 
 def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Config(), costs: Costs = Costs(), history: Sequence[Bar] = (), liquidate: bool = False):
-    """Signals use prior closes; fills occur at the current close. Splits adjust shares.
+    """Signals use prior closes; fills occur at the next open or close. Splits adjust shares.
 
     history is pre-test data for signal warmup, never traded. The initial test bar
-    receives no return before its close. Open holdings are marked, not liquidated.
+    receives no return before its fill. Open holdings are marked, not liquidated.
     """
     validate(bars)
     costs.tax_rates(bars[0].date)  # Fail closed when a dated schedule starts too late.
+    if config.fill_at == 'open' and any(b.x_open is None or b.y_open is None for b in bars):
+        raise ValueError('open fills require x_open and y_open on every test bar')
     if history:
         validate(history)
         if history[-1].date >= bars[0].date: raise ValueError('history must precede test')
@@ -154,7 +162,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         factor_y *= b.y_split
         dividend = qx*b.x_dividend + qy*b.y_dividend
         cash += dividend
-        equity = cash+qx*b.x+qy*b.y
+        fill_x,fill_y=(b.x_open,b.y_open) if config.fill_at == 'open' else (b.x,b.y)
+        equity = cash+qx*fill_x+qy*fill_y
+        equity_before_trade=equity
         if equity <= 0: raise ValueError('equity exhausted; backtest stopped')
         z=None
         if len(spread) >= config.lookback:
@@ -190,19 +200,25 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             if adverse_stop or timed_exit or signal_exit:
                 new_state=0
                 exit_reason = 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
-        # A scheduled final-close liquidation suppresses any final-bar entry.
+        # Scheduled final-bar liquidation uses the chosen fill and suppresses entry.
         if liquidate and index == len(bars)-1:
             new_state=0
             if state: exit_reason='fold_end'
             reject_reason=''
         turnover=fee=buy_notional=sell_notional=tax=execution_cost=0.0
         if new_state != state:
-            # y - beta*x spread, scaled to gross market exposure at fill.
-            if config.strategy == "ratio":
-                target_y = new_state*equity*config.gross/(2*b.y)
-                target_x = -new_state*equity*config.gross/(2*b.x)
+            # For open fills, size from known prior closes, adjusted for this bar's split.
+            if config.fill_at == 'open' and new_state:
+                reference=previous if previous is not None else (history[-1] if history else None)
+                if reference is None: raise ValueError('open fill entry requires a prior close')
+                size_x,size_y=reference.x/b.x_split,reference.y/b.y_split
             else:
-                unit_gross = factor_y*b.y + abs(beta)*factor_x*b.x
+                size_x,size_y=fill_x,fill_y
+            if config.strategy == "ratio":
+                target_y = new_state*equity*config.gross/(2*size_y)
+                target_x = -new_state*equity*config.gross/(2*size_x)
+            else:
+                unit_gross = factor_y*size_y + abs(beta)*factor_x*size_x
                 size = equity*config.gross/unit_gross if new_state else 0.0
                 target_y = new_state*size*factor_y
                 target_x = -new_state*beta*size*factor_x
@@ -223,10 +239,10 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                     target_x,target_y=qx,qy
                     new_state=state
             dx,dy=target_x-qx,target_y-qy
-            turnover=abs(dx*b.x)+abs(dy*b.y)
-            buy_notional,sell_notional,tax,execution_cost=costs.trade_costs(b.date,dx*b.x,dy*b.y)
+            turnover=abs(dx*fill_x)+abs(dy*fill_y)
+            buy_notional,sell_notional,tax,execution_cost=costs.trade_costs(b.date,dx*fill_x,dy*fill_y)
             fee=tax+execution_cost
-            cash -= dx*b.x+dy*b.y+fee
+            cash -= dx*fill_x+dy*fill_y+fee
             qx,qy=target_x,target_y
             state=new_state
         if old_state == 0 and state != 0:
@@ -239,7 +255,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             cooldown_remaining -= 1
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
