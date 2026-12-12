@@ -11,7 +11,7 @@ python3 -m statarb --strategy ratio --output ratio-results.csv
 python3 -m statarb --walk-forward-bars 63 --output walk-forward.csv
 ```
 
-The default dataset is **synthetic**, generated locally with a fixed seed. The program prints formation and test dates, fitted parameters and performance statistics; the output CSV contains daily equity, cash, positions, signals, turnover and costs. No external packages or data downloads are needed.
+The default dataset is **synthetic**, generated locally with a fixed seed. The program prints formation and test dates, fitted parameters and performance statistics; the output CSV contains daily raw prices, equity, cash, positions, signals, turnover and costs. No external packages or data downloads are needed.
 
 For real data, supply a CSV containing synchronized daily close observations in ascending ISO date order:
 
@@ -48,6 +48,19 @@ python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 
 `stop-z` must exceed the entry threshold. It closes a long spread when the prior-close z-score is at or below `-stop-z`, or a short spread when it is at or above `stop-z`. Like the ordinary signal, the stop executes at the **next** close; it is not an intraday stop, price limit or guaranteed maximum loss. `max-holding-bars` is the maximum number of close-to-close intervals held: a position entered at one close with a limit of one is closed at the next close, even if the z-score cannot be computed. `cooldown-bars` blocks new entries for that many full bars immediately after any exit; its countdown advances even when no entry signal appears. Signals blocked by cooldown are recorded in `reject_reason`.
 
 `exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
+
+### Trade ledger
+
+After a pair or universe backtest, convert its daily output into a trade-by-trade ledger:
+
+```bash
+python3 -m statarb --entry 1.2 --max-holding-bars 20 --output /tmp/daily.csv
+python3 -m statarb.trades --csv /tmp/daily.csv --output /tmp/trades.csv
+```
+
+The ledger groups each flat-to-position entry through its exit, recording direction, pair, fold, raw entry and end prices, initial shares, holding intervals, turnover, fees, borrow, dividends, price P&L and net P&L. Entry equity is measured immediately before entry costs; `return_on_equity` divides net P&L by that equity, not by gross exposure. Open positions are included as `open`, marked at the final close without hypothetical exit costs; closed-trade statistics exclude them. The command prints counts, win rate, average closed P&L and profit factor; win rate is null when there are no closed trades, and profit factor is null when there are no losing trades. The decomposition `price_pnl = net_pnl + fees + borrow - dividends` follows this engine's accounting and assumes no external cash flows.
+
+Daily results must come from the current framework version and contain raw `x_price` and `y_price`; rerun older backtests before exporting a ledger. The tool checks position transitions and dates but is not a substitute for broker-level execution records. Quantities are entry quantities; splits may change later holdings, which remain visible in the daily CSV. Open trades are not forcibly closed for reporting.
 
 ## Walk-forward evaluation
 

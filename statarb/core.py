@@ -230,7 +230,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             cooldown_remaining -= 1
         equity=cash+qx*b.x+qy*b.y
         if equity <= 0: raise ValueError('equity exhausted after transaction costs; backtest stopped')
-        rows.append({'date':b.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows

@@ -22,7 +22,7 @@ Consult the original sources and broker documentation for the relevant period; r
 
 ## What is and is not implemented
 
-Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata. All examples are synthetic. See the README for exact timing and liquidation assumptions.
+Implemented: two pairs signals, fixed-share holdings, daily cash/equity accounting, proportional costs, simplified borrow, optional z-stop/holding-limit/cooldown controls, optional board-lot and supplied shortability constraints, supplied cash-dividend and split accounting for preselected pairs, isolated walk-forward folds, and optional formation-only cointegration screening with per-fold universe selection and supplied dated symbol metadata, and a trade ledger reconciled to daily equity. All examples are synthetic. See the README for exact timing and liquidation assumptions.
 
 Priority extensions:
 
@@ -30,6 +30,6 @@ Priority extensions:
 - Per-instrument fees and statutory rounding; board lots, borrow availability and recalls, short-sale eligibility, trading halts and cash/margin constraints.
 - Robust point-in-time handling of delistings, suspensions and missing selected-pair marks, per-symbol fee schedules and borrow recalls; nested parameter selection and a locked final holdout.
 - More robust cointegration diagnostics and multiple-testing controls under dependent tests; bootstrap uncertainty intervals, structural-break checks, capacity and execution sensitivity.
-- Additional strategies and benchmarks, configuration files, reproducible experiment metadata, trade-level reporting and audit trails.
+- Additional strategies and benchmarks, configuration files, richer experiment metadata and broker-level execution audit trails.
 
 Avoid copying third-party code without reviewing the specific license and retaining required notices. Existing implementation was written for this project; the external links are references rather than incorporated source code.
