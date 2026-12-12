@@ -342,3 +342,5 @@ The simulator does not independently verify Hong Kong short-selling eligibility 
 ## Code and references
 
 `statarb/core.py` implements signal generation and accounting; `data.py` validates CSV data and supplies a deterministic synthetic example; `walkforward.py` runs sequential folds; `screen.py` supplies optional pair research; `__main__.py` is the backtest CLI. Tests exercise causality, accounting, sizing and validation. The implementation is original; no code was copied. For further research, [PairMatrix](https://github.com/abheeshah/pairmatrix) is an open-source pairs research project and [statsmodels' cointegration documentation](https://www.statsmodels.org/stable/generated/statsmodels.tsa.stattools.coint.html) describes an appropriate statistical test. Review a project's license and methodology before incorporating code.
+
+For a review of external research engines, their project-listed licenses, and a proposed cross-engine reconciliation process, see [Open-source research tools](docs/OPEN_SOURCE.md).
