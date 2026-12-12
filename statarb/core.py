@@ -48,27 +48,45 @@ class Costs:
     annual_borrow_bps: float = 0.0
     tax_schedule: TaxSchedule | None = None
     specific_borrow_scale: float = 1.0
+    x_tax_schedule: TaxSchedule | None = None
+    y_tax_schedule: TaxSchedule | None = None
     def __post_init__(self):
         if any(not isfinite(v) or v < 0 for v in (self.commission_bps,self.tax_bps,self.slippage_bps,self.annual_borrow_bps,self.specific_borrow_scale)):
             raise ValueError('costs must be finite and non-negative')
-        if self.tax_schedule is not None and not isinstance(self.tax_schedule, TaxSchedule):
-            raise ValueError('tax_schedule must be a TaxSchedule')
+        if any(s is not None and not isinstance(s, TaxSchedule) for s in (self.tax_schedule,self.x_tax_schedule,self.y_tax_schedule)):
+            raise ValueError('tax schedules must be TaxSchedule instances')
     @property
     def rate(self):
-        if self.tax_schedule is not None:
+        if any(s is not None for s in (self.tax_schedule,self.x_tax_schedule,self.y_tax_schedule)):
             raise ValueError('scheduled costs have no single rate')
         return (self.commission_bps + self.tax_bps + self.slippage_bps) / 10000
 
-    def tax_rates(self, day):
-        if self.tax_schedule is None: return self.tax_bps, self.tax_bps
-        rate = self.tax_schedule.at(day)
+    def tax_rates(self, day, leg=None):
+        if leg not in (None,'x','y'): raise ValueError('leg must be x or y')
+        schedule = self.x_tax_schedule if leg=='x' else self.y_tax_schedule if leg=='y' else None
+        if schedule is None: schedule=self.tax_schedule
+        if schedule is None: return self.tax_bps, self.tax_bps
+        rate = schedule.at(day)
         return rate.buy_bps, rate.sell_bps
+
+    def validate_date(self, day):
+        self.tax_rates(day,'x')
+        self.tax_rates(day,'y')
+
+    def leg_tax(self, day, leg, signed_notional):
+        buy_rate,sell_rate=self.tax_rates(day,leg)
+        return (max(signed_notional,0)*buy_rate+max(-signed_notional,0)*sell_rate)/10000
 
     def trade_costs(self, day, *signed_notionals):
         buy=sum(max(value,0.0) for value in signed_notionals)
         sell=sum(max(-value,0.0) for value in signed_notionals)
-        buy_rate,sell_rate=self.tax_rates(day)
-        tax=(buy*buy_rate+sell*sell_rate)/10000
+        if len(signed_notionals)==2:
+            tax=self.leg_tax(day,'x',signed_notionals[0])+self.leg_tax(day,'y',signed_notionals[1])
+        elif self.x_tax_schedule is not None or self.y_tax_schedule is not None:
+            raise ValueError('leg-specific costs require exactly two notionals')
+        else:
+            buy_rate,sell_rate=self.tax_rates(day)
+            tax=(buy*buy_rate+sell*sell_rate)/10000
         execution=(buy+sell)*(self.commission_bps+self.slippage_bps)/10000
         return buy,sell,tax,execution
 
@@ -145,7 +163,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     receives no return before its fill. Open holdings are marked, not liquidated.
     """
     validate(bars)
-    costs.tax_rates(bars[0].date)  # Fail closed when a dated schedule starts too late.
+    costs.validate_date(bars[0].date)  # Fail closed when an applicable schedule starts too late.
     if config.fill_at == 'open' and any(b.x_open is None or b.y_open is None for b in bars):
         raise ValueError('open fills require x_open and y_open on every test bar')
     if history:
@@ -229,7 +247,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             new_state=0
             if state: exit_reason='fold_end'
             reject_reason=''
-        turnover=fee=buy_notional=sell_notional=tax=execution_cost=0.0
+        turnover=fee=buy_notional=sell_notional=tax=tax_x=tax_y=execution_cost=0.0
         sizing_date=''
         sizing_x=sizing_y=None
         if new_state != state:
@@ -274,6 +292,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
             dx,dy=target_x-qx,target_y-qy
             turnover=abs(dx*fill_x)+abs(dy*fill_y)
             buy_notional,sell_notional,tax,execution_cost=costs.trade_costs(b.date,dx*fill_x,dy*fill_y)
+            tax_x=costs.leg_tax(b.date,'x',dx*fill_x)
+            tax_y=costs.leg_tax(b.date,'y',dy*fill_y)
             fee=tax+execution_cost
             cash -= dx*fill_x+dy*fill_y+fee
             qx,qy=target_x,target_y
@@ -289,7 +309,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         equity=cash+qx*b.x+qy*b.y
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
         if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
@@ -304,4 +324,4 @@ def metrics(rows, initial_cash=1_000_000.0, periods_per_year=252):
     for value in values[1:]:
         peak=max(peak,value)
         drawdown=min(drawdown,value/peak-1)
-    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'tax':sum(r.get('tax',0.0) for r in rows),'execution_cost':sum(r.get('execution_cost',0.0) for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows)}
+    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'tax':sum(r.get('tax',0.0) for r in rows),'tax_x':sum(r.get('tax_x',0.0) for r in rows),'tax_y':sum(r.get('tax_y',0.0) for r in rows),'execution_cost':sum(r.get('execution_cost',0.0) for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows)}

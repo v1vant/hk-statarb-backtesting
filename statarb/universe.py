@@ -24,6 +24,8 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
     """
     if config.fill_at != 'close':
         raise ValueError('universe workflow currently supports close fills only')
+    if costs.x_tax_schedule is not None or costs.y_tax_schedule is not None:
+        raise ValueError('universe workflow does not support fixed leg-specific fee schedules')
     if len(names) < 2 or len(set(names)) != len(names) or any(not name for name in names):
         raise ValueError('at least two unique nonempty names required')
     if not isinstance(formation, int) or not isinstance(test_size, int) or formation < max(20, config.lookback) or test_size < 3:
@@ -32,7 +34,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         raise ValueError('max_q must be between 0 and 1')
     if len(observations) - formation < 3:
         raise ValueError('not enough observations after formation')
-    costs.tax_rates(observations[formation][0])
+    costs.validate_date(observations[formation][0])
     # Validate direct callers too. Missing values are explicit, never filled.
     if any(len(values) != len(names) for _, values in observations):
         raise ValueError('every observation must have one price per name')
@@ -109,7 +111,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                               replace(config, initial_cash=cash), costs, pair(train), liquidate=True)
         else:
             result = [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None, 'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
-                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
+                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0, 'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
                       for day, _ in test]
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',
                      'y':selected['y'] if selected else ''} for row in result)

@@ -17,13 +17,13 @@ def scale_costs(base, fee_scale, borrow_scale):
     """Scale all proportional transaction charges separately from borrow."""
     if not all(math.isfinite(v) and v>=0 for v in (fee_scale,borrow_scale)):
         raise ValueError('multipliers must be finite and non-negative')
-    schedule=None
-    if base.tax_schedule is not None:
-        schedule=TaxSchedule(tuple(TaxRate(r.effective_date,r.buy_bps*fee_scale,r.sell_bps*fee_scale)
-                                   for r in base.tax_schedule.rates))
+    def scaled(schedule):
+        if schedule is None: return None
+        return TaxSchedule(tuple(TaxRate(r.effective_date,r.buy_bps*fee_scale,r.sell_bps*fee_scale)
+                                 for r in schedule.rates))
     return Costs(base.commission_bps*fee_scale,base.tax_bps*fee_scale,
-                 base.slippage_bps*fee_scale,base.annual_borrow_bps*borrow_scale,schedule,
-                 base.specific_borrow_scale*borrow_scale)
+                 base.slippage_bps*fee_scale,base.annual_borrow_bps*borrow_scale,scaled(base.tax_schedule),
+                 base.specific_borrow_scale*borrow_scale,scaled(base.x_tax_schedule),scaled(base.y_tax_schedule))
 
 
 def run_sensitivity(bars, formation, test_size, config, base_costs, fee_scales, borrow_scales):
@@ -38,7 +38,7 @@ def run_sensitivity(bars, formation, test_size, config, base_costs, fee_scales, 
         raise ValueError('duplicate scenario multipliers are not allowed')
     # Validate every scenario and schedule before running or writing any report.
     prepared=[(f,b,scale_costs(base_costs,f,b)) for f in fee_scales for b in borrow_scales]
-    base_costs.tax_rates(bars[formation].date)
+    base_costs.validate_date(bars[formation].date)
     if config.fill_at=='open' and any(bar.x_open is None or bar.y_open is None for bar in bars[formation:]):
         raise ValueError('open fills require x_open and y_open on every test bar')
     scenarios=[]
@@ -76,6 +76,8 @@ def main():
     parser.add_argument('--commission-bps',type=float,default=3.)
     parser.add_argument('--tax-bps',type=float,default=10.85)
     parser.add_argument('--fee-schedule',help='CSV of effective_date,buy_bps,sell_bps')
+    parser.add_argument('--fee-schedule-x',help='override common schedule for x')
+    parser.add_argument('--fee-schedule-y',help='override common schedule for y')
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--borrow-bps',type=float,default=300.)
     parser.add_argument('--fee-scales',type=float,nargs='+',default=[0.,1.,2.])
@@ -83,7 +85,7 @@ def main():
     parser.add_argument('--output',help='optional JSON report; also printed to stdout')
     args=parser.parse_args()
     try:
-        inputs=[Path(p).resolve() for p in (args.csv,args.fee_schedule) if p]
+        inputs=[Path(p).resolve() for p in (args.csv,args.fee_schedule,args.fee_schedule_x,args.fee_schedule_y) if p]
         if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         bars=read_csv(args.csv) if args.csv else synthetic()
         config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,
@@ -91,10 +93,15 @@ def main():
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
-        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule)
+        x_schedule=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
+        y_schedule=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None
+        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule,
+                    x_tax_schedule=x_schedule,y_tax_schedule=y_schedule)
         report=run_sensitivity(bars,args.formation,args.test_size,config,costs,args.fee_scales,args.borrow_scales)
         report.update(data='csv' if args.csv else 'synthetic',input_sha256=file_hash(args.csv) if args.csv else None,
-                      fee_schedule_sha256=file_hash(args.fee_schedule) if args.fee_schedule else None)
+                      fee_schedule_sha256=file_hash(args.fee_schedule) if args.fee_schedule else None,
+                      fee_schedule_x_sha256=file_hash(args.fee_schedule_x) if args.fee_schedule_x else None,
+                      fee_schedule_y_sha256=file_hash(args.fee_schedule_y) if args.fee_schedule_y else None)
         encoded=json.dumps(report,indent=2,allow_nan=False)
         if args.output:
             with open(args.output,'w',encoding='utf-8') as f: f.write(encoded+'\n')

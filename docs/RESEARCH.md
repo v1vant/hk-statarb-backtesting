@@ -27,7 +27,7 @@ Implemented: next-close fills and optional next-open fills for preselected pairs
 Priority extensions:
 
 - Vendor-specific point-in-time adapters and deeper quality reports, with explicit calendars and corporate-action conventions; support richer point-in-time signal data separately from raw execution prices; expand action handling to payment dates, rights, withholding, spin-offs and delistings.
-- Per-instrument fees and statutory rounding; board lots, borrow availability and recalls, short-sale eligibility, trading halts and cash/margin constraints.
+- Per-symbol fee mapping for dynamic universe selection, statutory rounding; board lots, borrow availability and recalls, short-sale eligibility, trading halts and cash/margin constraints.
 - Robust point-in-time handling of delistings, suspensions and missing selected-pair marks, per-symbol fee schedules and realistic locate and recall execution; nested parameter selection and a locked final holdout.
 - More robust cointegration diagnostics and multiple-testing controls under dependent tests; selection-aware uncertainty, structural-break checks, capacity and market-impact modeling.
 - Additional strategies and benchmarks, configuration files, richer experiment metadata and broker-level execution audit trails.
