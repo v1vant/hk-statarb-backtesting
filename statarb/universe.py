@@ -100,13 +100,16 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
                                           x_dividend=x.dividend,y_dividend=y.dividend,
                                           x_split=x.split,y_split=y.split,
                                           x_entry_allowed=x.eligible,y_entry_allowed=y.eligible,
-                                          x_lot=x.lot,y_lot=y.lot))
+                                          x_lot=x.lot,y_lot=y.lot,
+                                          x_borrow_limit=x.borrow_limit,y_borrow_limit=y.borrow_limit,
+                                          x_borrow_bps=x.borrow_bps,y_borrow_bps=y.borrow_bps,
+                                          x_recall=x.recall or False,y_recall=y.recall or False))
                 return result
             result = backtest(pair(test), selected['alpha'], selected['beta'],
                               replace(config, initial_cash=cash), costs, pair(train), liquidate=True)
         else:
             result = [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None, 'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
-                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
+                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'execution_cost':0.0, 'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
                       for day, _ in test]
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',
                      'y':selected['y'] if selected else ''} for row in result)

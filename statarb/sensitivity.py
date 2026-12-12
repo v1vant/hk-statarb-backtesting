@@ -22,7 +22,8 @@ def scale_costs(base, fee_scale, borrow_scale):
         schedule=TaxSchedule(tuple(TaxRate(r.effective_date,r.buy_bps*fee_scale,r.sell_bps*fee_scale)
                                    for r in base.tax_schedule.rates))
     return Costs(base.commission_bps*fee_scale,base.tax_bps*fee_scale,
-                 base.slippage_bps*fee_scale,base.annual_borrow_bps*borrow_scale,schedule)
+                 base.slippage_bps*fee_scale,base.annual_borrow_bps*borrow_scale,schedule,
+                 base.specific_borrow_scale*borrow_scale)
 
 
 def run_sensitivity(bars, formation, test_size, config, base_costs, fee_scales, borrow_scales):

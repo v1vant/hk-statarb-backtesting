@@ -32,6 +32,12 @@ class Bar:
     y_lot: int | None = None
     x_open: float | None = None
     y_open: float | None = None
+    x_borrow_limit: float | None = None
+    y_borrow_limit: float | None = None
+    x_borrow_bps: float | None = None
+    y_borrow_bps: float | None = None
+    x_recall: bool = False
+    y_recall: bool = False
 
 @dataclass(frozen=True)
 class Costs:
@@ -41,8 +47,9 @@ class Costs:
     slippage_bps: float = 0.0
     annual_borrow_bps: float = 0.0
     tax_schedule: TaxSchedule | None = None
+    specific_borrow_scale: float = 1.0
     def __post_init__(self):
-        if any(not isfinite(v) or v < 0 for v in (self.commission_bps,self.tax_bps,self.slippage_bps,self.annual_borrow_bps)):
+        if any(not isfinite(v) or v < 0 for v in (self.commission_bps,self.tax_bps,self.slippage_bps,self.annual_borrow_bps,self.specific_borrow_scale)):
             raise ValueError('costs must be finite and non-negative')
         if self.tax_schedule is not None and not isinstance(self.tax_schedule, TaxSchedule):
             raise ValueError('tax_schedule must be a TaxSchedule')
@@ -101,7 +108,8 @@ def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
     if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
     if any(any(v is not None and (not isfinite(v) or v <= 0) for v in (b.x_open,b.y_open)) for b in bars): raise ValueError('open prices must be positive and finite')
-    if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed)) for b in bars): raise ValueError('entry and shortability flags must be booleans')
+    if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed,b.x_recall,b.y_recall)) for b in bars): raise ValueError('entry, shortability and recall flags must be booleans')
+    if any(any(v is not None and (not isfinite(v) or v < 0) for v in (b.x_borrow_limit,b.y_borrow_limit,b.x_borrow_bps,b.y_borrow_bps)) for b in bars): raise ValueError('borrow limits and rates must be finite and nonnegative')
     if any(any(lot is not None and (type(lot) is not int or lot <= 0) for lot in (b.x_lot,b.y_lot)) for b in bars): raise ValueError('per-bar lots must be positive integers')
     if any(not all(isfinite(v) and v >= 0 for v in (b.x_dividend,b.y_dividend)) or not all(isfinite(v) and v > 0 for v in (b.x_split,b.y_split)) for b in bars):
         raise ValueError('dividends must be finite and nonnegative; split factors must be finite and positive')
@@ -160,7 +168,13 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
     cooldown_remaining=0
     for index, b in enumerate(bars):
         # Borrow is charged on prior close short market value for each elapsed bar.
-        borrow = 0.0 if previous is None else (max(-qx*previous.x,0)+max(-qy*previous.y,0))*costs.annual_borrow_bps/10000/config.periods_per_year
+        borrow_x=borrow_y=0.0
+        if previous is not None:
+            x_rate = costs.annual_borrow_bps if previous.x_borrow_bps is None else previous.x_borrow_bps*costs.specific_borrow_scale
+            y_rate = costs.annual_borrow_bps if previous.y_borrow_bps is None else previous.y_borrow_bps*costs.specific_borrow_scale
+            borrow_x=max(-qx*previous.x,0)*x_rate/10000/config.periods_per_year
+            borrow_y=max(-qy*previous.y,0)*y_rate/10000/config.periods_per_year
+        borrow=borrow_x+borrow_y
         cash -= borrow
         # Entitlement belongs to shares held before this bar's close fill.
         # Split factors are new shares per old share; dividend is per new share.
@@ -206,9 +220,10 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 signal_exit = (z is not None and
                                ((state == 1 and z <= config.exit) or
                                 (state == -1 and z >= -config.exit)))
-            if adverse_stop or timed_exit or signal_exit:
+            recalled = (qx < 0 and b.x_recall) or (qy < 0 and b.y_recall)
+            if recalled or adverse_stop or timed_exit or signal_exit:
                 new_state=0
-                exit_reason = 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
+                exit_reason = 'borrow_recall' if recalled else 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
         # Scheduled final-bar liquidation uses the chosen fill and suppresses entry.
         if liquidate and index == len(bars)-1:
             new_state=0
@@ -248,6 +263,11 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                     target_y=trunc(target_y/lot_y)*lot_y
                 if not reject_reason and ((lot_x is not None and target_x == 0) or (lot_y is not None and target_y == 0)):
                     reject_reason='below_board_lot'
+                if not reject_reason and ((target_x < 0 and b.x_recall) or (target_y < 0 and b.y_recall)):
+                    reject_reason='borrow_recall_pending'
+                if not reject_reason and ((target_x < 0 and b.x_borrow_limit is not None and -target_x > b.x_borrow_limit) or
+                                          (target_y < 0 and b.y_borrow_limit is not None and -target_y > b.y_borrow_limit)):
+                    reject_reason='borrow_limit'
                 if reject_reason:
                     target_x,target_y=qx,qy
                     new_state=state
@@ -269,7 +289,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         equity=cash+qx*b.x+qy*b.y
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
         if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'execution_cost':execution_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
