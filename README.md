@@ -27,7 +27,7 @@ python3 -m statarb --csv prices.csv --formation 252 --strategy spread --output r
 python3 -m statarb --csv prices.csv --formation 252 --strategy ratio --tax-bps 0 --commission-bps 1 --slippage-bps 2 --borrow-bps 100
 ```
 
-Use a consistent currency and synchronized trading calendar for both legs. Use raw executable closes when supplying corporate actions; do not also provide adjusted closes or the actions will be double-counted. Don't forward-fill suspensions or use future-adjusted data without understanding the implications. No real Hong Kong market data is bundled. Parameters can be inspected with `python3 -m statarb --help`.
+Pair CSV column names must be unique and nonempty, and each row must contain exactly the declared number of fields. Optional open-price fields may be blank where they are not needed. Use a consistent currency and synchronized trading calendar for both legs. Use raw executable closes when supplying corporate actions; do not also provide adjusted closes or the actions will be double-counted. Don't forward-fill suspensions or use future-adjusted data without understanding the implications. No real Hong Kong market data is bundled. Parameters can be inspected with `python3 -m statarb --help`.
 
 ## Importing long-form prices
 

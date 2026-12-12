@@ -1,4 +1,4 @@
-import argparse, csv, json
+import argparse, csv, json, sys
 from dataclasses import asdict
 from .core import Config, Costs, backtest, fit_ols, metrics
 from .data import read_csv, synthetic
@@ -51,4 +51,9 @@ def main():
     with open(a.output,'w',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
     print(json.dumps({'strategy':a.strategy,'signal_mode':a.signal_mode,'fill_at':a.fill_at,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'costs':asdict(costs),'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'folds':folds,'untested_tail_bars':tail,'output':a.output},indent=2))
-if __name__=='__main__': main()
+if __name__=='__main__':
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        sys.exit(2)

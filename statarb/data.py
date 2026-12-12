@@ -10,7 +10,10 @@ def read_csv(path, end_date=None):
         except (TypeError,ValueError): raise ValueError('end_date must be ISO YYYY-MM-DD') from None
     with open(path, newline='', encoding='utf-8-sig') as f:
         reader=csv.DictReader(f)
-        if not {'date','x','y'}.issubset(reader.fieldnames or []): raise ValueError('CSV requires date,x,y columns')
+        columns=reader.fieldnames or []
+        if not {'date','x','y'}.issubset(columns): raise ValueError('CSV requires date,x,y columns')
+        if len(set(columns)) != len(columns) or any(not column for column in columns):
+            raise ValueError('CSV column names must be nonempty and unique')
         def flag(row, name, default=True):
             if name not in row: return default
             value = (row[name] or '').strip().lower()
@@ -37,7 +40,13 @@ def read_csv(path, end_date=None):
             previous_day=day
             # Validate date ordering across the file, but do not parse values after the cutoff.
             if end_date is not None and day>end_date: continue
-            bars.append(Bar(day,float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable'),
+            if None in r or any(value is None for value in r.values()):
+                raise ValueError(f'CSV row has wrong number of values on {day}')
+            try:
+                x,y=float(r['x']),float(r['y'])
+            except (TypeError, ValueError):
+                raise ValueError(f'invalid x or y price on {day}') from None
+            bars.append(Bar(day,x,y,flag(r,'x_shortable'),flag(r,'y_shortable'),
                             number(r,'x_dividend',0.0),number(r,'y_dividend',0.0),
                             number(r,'x_split',1.0),number(r,'y_split',1.0),
                             x_open=optional_price(r,'x_open'),y_open=optional_price(r,'y_open'),
