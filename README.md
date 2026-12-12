@@ -79,6 +79,19 @@ python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 
 
 `exit_reason` records `signal`, `z_stop`, `max_holding` or `fold_end`. If several conditions occur together, scheduled fold-end liquidation takes priority, then the z-stop, holding limit and signal exit. For momentum, an adverse gap may trigger both the z-stop and the normal exit; the z-stop takes priority. Risk controls act only on open positions and do not prevent a fresh entry merely because the entry z-score already exceeds the stop threshold; a stop can be triggered only from a later prior close. Every fold begins flat with a fresh cooldown, and fold-end liquidation costs are charged. The controls do not model missing prices, position-level loss limits, margin calls or exchange halts.
 
+### Bootstrap a backtest or paired comparison
+
+The optional bootstrap command resamples fixed-length circular blocks of daily **net equity returns**. It runs with the standard library and reads the daily CSV output from either backtester:
+
+```bash
+python3 -m statarb.bootstrap --csv /tmp/daily.csv --initial-equity 1000000 \
+  --block-size 5 --samples 1000 --seed 42 --output /tmp/bootstrap.json
+```
+
+Use the actual starting equity, including when the first test day incurs entry fees. For a paired comparison, add `--compare /tmp/other.csv --compare-initial-equity 1000000`. Dates must match exactly; the same sampled blocks are used for both series and the report shows A minus B. Results contain the observed arithmetic annualized mean return, sample volatility and zero-risk-free Sharpe, plus percentile bounds from the resampled statistics. The report records the seed, block size, confidence level, dates and input hashes. `--periods-per-year` defaults to 252; annualized mean here is arithmetic, not compounded CAGR.
+
+A zero-volatility sample has an undefined Sharpe. Such resamples are excluded only from Sharpe quantiles, and `defined_samples` shows how many remain; bounds are null if none are defined. A small defined count makes those bounds especially unreliable. Blocks preserve local ordering but their joins are artificial; this resamples realized returns, **not** the trading, pair-selection or fitting process. The bounds are conditional on the sample, configuration and block size, and assume sufficiently stable dependence; they do not correct for strategy selection, multiple trials, regime changes, survivorship bias, bad data or transaction-cost errors. They are not forecasts or proof of an edge. Check several predeclared block sizes and keep a final holdout separate. The [arch circular block bootstrap documentation](https://arch.readthedocs.io/en/latest/bootstrap/generated/arch.bootstrap.CircularBlockBootstrap.html) describes the family of methods; this implementation is independent.
+
 ### Trade ledger
 
 After a pair or universe backtest, convert its daily output into a trade-by-trade ledger:
