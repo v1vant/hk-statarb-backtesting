@@ -9,7 +9,7 @@ from itertools import groupby
 from pathlib import Path
 from statistics import stdev
 from .bootstrap import file_hash
-from .core import Config, Costs, flat_rows, metrics
+from .core import Config, Costs, InsolvencyError, flat_rows, metrics
 from .fees import read_schedule, read_symbol_schedules
 from .metadata import read_metadata
 from .screen import read_universe
@@ -19,6 +19,14 @@ from .universe import _backtest_selected, _screen_formation, _validate_universe_
 
 SUM_FIELDS=('equity','cash','turnover','buy_notional','sell_notional','fees','tax','tax_x','tax_y',
             'execution_cost','impact_cost','borrow','borrow_x','borrow_y','dividend')
+
+
+class SleeveInsolvencyError(InsolvencyError):
+    """A portfolio sleeve became insolvent; the overall run stopped."""
+    def __init__(self, error, fold, pair_id, x, y):
+        super().__init__(error.day,error.stage,error.equity)
+        self.fold=fold; self.pair_id=pair_id; self.x=x; self.y=y
+        self.args=(f'fold {fold}, pair {pair_id} ({x}/{y}): {self.args[0]}',)
 
 
 def formation_relative_volatility(names, train, candidate, metadata, strategy):
@@ -55,7 +63,7 @@ def formation_relative_volatility(names, train, candidate, metadata, strategy):
 def walk_forward_portfolio(names, observations, formation, test_size, config, costs, *, max_pairs=2,
                            max_q=.05, metadata=None, allow_missing=False, symbol_fees=None,
                            open_observations=None, fdr_method='bh', screen_method='cointegration',
-                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0):
+                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, _screen_cache=None):
     """Select disjoint pairs greedily; allocate independent sleeves per fold.
 
     Returns portfolio daily rows, pair daily rows, fold reports and tail count.
@@ -76,7 +84,7 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
         end=min(start+test_size,len(observations))
         train=observations[start-formation:start]; test=observations[start:end]
         included,excluded,candidates,eligible,turnovers=_screen_formation(names,train,metadata,screen_method,
-                                                                fdr_method,max_q,max_distance,same_group=same_group,min_avg_turnover=min_avg_turnover)
+                                                                fdr_method,max_q,max_distance,_screen_cache=_screen_cache,same_group=same_group,min_avg_turnover=min_avg_turnover)
         selected=[]; used=set()
         for candidate in eligible:
             legs={candidate['x'],candidate['y']}
@@ -102,7 +110,10 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
             for number,(candidate,allocation,volatility) in enumerate(zip(selected,allocations,volatilities),1):
                 identifier=f'{fold_id}:{number}'
                 config_for_pair=replace(config,initial_cash=allocation)
-                result=_backtest_selected(candidate,names,train,test,config_for_pair,costs,metadata,symbol_fees,opens,fold_id)
+                try:
+                    result=_backtest_selected(candidate,names,train,test,config_for_pair,costs,metadata,symbol_fees,opens,fold_id)
+                except InsolvencyError as exc:
+                    raise SleeveInsolvencyError(exc,fold_id,identifier,candidate['x'],candidate['y']) from exc
                 pair_rows=[{**row,'fold':fold_id,'pair_id':identifier,'x':candidate['x'],'y':candidate['y']} for row in result]
                 pair_daily.extend(pair_rows); sleeves.append(result)
                 pair_reports.append({'pair_id':identifier,'selected':candidate,'initial_cash':allocation,

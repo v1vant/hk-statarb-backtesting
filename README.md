@@ -174,6 +174,8 @@ python3 -m statarb.universe_sensitivity --csv /tmp/wide.csv --screen-method dist
 
 Each scenario is a full universe backtest, with its own position sizing, capital, fees, borrow, volume checks and fold results. Capital scales multiply the configured initial cash; fee scales multiply commission, slippage, impact and common or symbol-specific fee schedules; borrow scales multiply flat and supplied symbol borrow rates. Identical formation screens are reused across scenarios, but trading is rerun. The report records each configuration, fold, trade summary and insolvency; up to 100 distinct combinations are allowed. Metadata, opens, cutoff and the usual universe execution constraints are supported. Positive impact requires complete volume metadata and fails when an executed leg has zero prior volume.
 
+Add `--portfolio-pairs 2 --allocation inverse_volatility` to the same command to rerun the disjoint-pair portfolio instead of the single-pair universe strategy. Each capital/cost scenario reruns sleeve sizing, allocations and trading; the report includes per-fold sleeve results and a combined trade summary. An insolvent sleeve stops that scenario and is identified by fold and pair. `--volatility-floor` controls the inverse-volatility floor. Without `--portfolio-pairs`, the command retains its single-pair behavior.
+
 This is a sensitivity analysis, not an estimate of market capacity or live execution. Larger capital can change trades through lot rounding, volume limits and costs. Results need not vary monotonically; select assumptions and grid before examining the holdout. It does not perform nested strategy selection.
 
 ### Bootstrap a backtest or paired comparison

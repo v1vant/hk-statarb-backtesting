@@ -4,12 +4,13 @@ import argparse
 import json
 import math
 from dataclasses import asdict, replace
-from itertools import product
+from itertools import groupby, product
 from pathlib import Path
 from .bootstrap import file_hash
 from .core import Config, Costs, InsolvencyError, metrics
 from .fees import TaxRate, TaxSchedule, read_schedule, read_symbol_schedules
 from .metadata import read_metadata
+from .portfolio import SleeveInsolvencyError, walk_forward_portfolio
 from .screen import read_universe
 from .sensitivity import scale_costs
 from .trades import summarize, trade_ledger
@@ -34,8 +35,13 @@ def _scale_symbol_fees(schedules, multiplier):
 def universe_sensitivity(names, observations, formation, test_size, config, base_costs,
                          capital_scales, fee_scales, borrow_scales, *, max_q=.05, metadata=None,
                          allow_missing=False, symbol_fees=None, open_observations=None,
-                         fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0):
+                         fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0,
+                         portfolio_pairs=None, allocation_method='equal', volatility_floor=.0001):
     """Run a predeclared grid; screen only on formation data and preserve insolvencies."""
+    if portfolio_pairs is not None and (type(portfolio_pairs) is not int or portfolio_pairs<1):
+        raise ValueError('portfolio_pairs must be a positive integer or None')
+    if portfolio_pairs is None and allocation_method!='equal':
+        raise ValueError('non-equal allocation requires portfolio_pairs')
     _scales(capital_scales,'capital_scales',positive=True)
     _scales(fee_scales,'fee_scales'); _scales(borrow_scales,'borrow_scales')
     if len(capital_scales)*len(fee_scales)*len(borrow_scales)>100:
@@ -51,16 +57,34 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
         result={'capital_scale':capital_scale,'fee_scale':fee_scale,'borrow_scale':borrow_scale,
                 'initial_cash':scenario_config.initial_cash,'costs':asdict(costs)}
         try:
-            rows,folds,tail=walk_forward_universe(names,observations,formation,test_size,scenario_config,costs,max_q,
-                                                  metadata,allow_missing,fees,open_observations,fdr_method,
-                                                  screen_method,max_distance,same_group=same_group,min_avg_turnover=min_avg_turnover,_screen_cache=cache)
+            if portfolio_pairs is None:
+                rows,folds,tail=walk_forward_universe(names,observations,formation,test_size,scenario_config,costs,max_q,
+                                                      metadata,allow_missing,fees,open_observations,fdr_method,
+                                                      screen_method,max_distance,same_group=same_group,
+                                                      min_avg_turnover=min_avg_turnover,_screen_cache=cache)
+                ledger=trade_ledger(rows)
+            else:
+                rows,pair_rows,folds,tail=walk_forward_portfolio(
+                    names,observations,formation,test_size,scenario_config,costs,max_pairs=portfolio_pairs,max_q=max_q,
+                    metadata=metadata,allow_missing=allow_missing,symbol_fees=fees,open_observations=open_observations,
+                    fdr_method=fdr_method,screen_method=screen_method,max_distance=max_distance,
+                    allocation_method=allocation_method,volatility_floor=volatility_floor,
+                    same_group=same_group,min_avg_turnover=min_avg_turnover,_screen_cache=cache)
+                ledger=[trade for _,group in groupby(pair_rows,key=lambda row:row['pair_id'])
+                        for trade in trade_ledger(list(group))]
             result.update(status='ok',metrics=metrics(rows,scenario_config.initial_cash,config.periods_per_year),
-                          trades=summarize(trade_ledger(rows)),folds=folds,untested_tail_bars=tail)
+                          trades=summarize(ledger),folds=folds,untested_tail_bars=tail)
         except InsolvencyError as exc:
-            result.update(status='insolvent',error={'date':exc.day,'stage':exc.stage,'equity':exc.equity})
+            error={'date':exc.day,'stage':exc.stage,'equity':exc.equity}
+            if isinstance(exc,SleeveInsolvencyError):
+                error.update(fold=exc.fold,pair_id=exc.pair_id,x=exc.x,y=exc.y)
+            result.update(status='insolvent',error=error)
         scenarios.append(result)
     return {'config':asdict(config),'base_costs':asdict(base_costs),'symbols':names,
             'formation_bars':formation,'test_size':test_size,'screen_method':screen_method,
+            'engine':'portfolio' if portfolio_pairs is not None else 'universe','portfolio_pairs':portfolio_pairs,
+            'allocation_method':allocation_method if portfolio_pairs is not None else None,
+            'volatility_floor':volatility_floor if portfolio_pairs is not None else None,
             'max_q':max_q if screen_method=='cointegration' else None,
             'fdr_method':fdr_method if screen_method=='cointegration' else None,
             'max_distance':max_distance if screen_method=='distance' else None,
@@ -78,6 +102,9 @@ def main():
     p.add_argument('--min-avg-turnover',type=float,default=0.,help='minimum formation average daily close times share volume')
     p.add_argument('--allow-missing',action='store_true')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--test-size',type=int,default=63)
+    p.add_argument('--portfolio-pairs',type=int,help='rerun a disjoint multi-pair portfolio with this maximum pair count')
+    p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal')
+    p.add_argument('--volatility-floor',type=float,default=.0001)
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
     p.add_argument('--max-distance',type=float,default=.01)
@@ -122,7 +149,8 @@ def main():
         report=universe_sensitivity(names,data,args.formation,args.test_size,config,costs,args.capital_scales,args.fee_scales,
                                     args.borrow_scales,max_q=args.max_q,metadata=metadata,allow_missing=args.allow_missing,
                                     symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
-                                    screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover)
+                                    screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,
+                                    portfolio_pairs=args.portfolio_pairs,allocation_method=args.allocation,volatility_floor=args.volatility_floor)
         report.update(end_date=args.end_date,input_sha256=file_hash(args.csv),
                       metadata_sha256=file_hash(args.metadata) if args.metadata else None,
                       opens_sha256=file_hash(args.opens) if args.opens else None,
