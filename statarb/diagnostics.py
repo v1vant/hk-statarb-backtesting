@@ -3,10 +3,34 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
-from statistics import stdev
+from statistics import mean, stdev
 from .core import Bar, adjusted_prices, fit_ols, validate
 from .data import read_csv
+
+
+def residual_persistence(residuals):
+    """Fit residual[t] = intercept + phi*residual[t-1]; return phi and half-life.
+
+    The conventional exponential half-life is reported only for 0 < phi < 1.
+    """
+    if len(residuals) < 3 or any(not math.isfinite(r) for r in residuals):
+        raise ValueError('at least three finite residuals required')
+    lagged, current = residuals[:-1], residuals[1:]
+    xmean, ymean = mean(lagged), mean(current)
+    denom = sum((x-xmean)**2 for x in lagged)
+    if denom <= 1e-20:
+        return None, None, 'zero_variance'
+    phi = sum((x-xmean)*(y-ymean) for x,y in zip(lagged,current))/denom
+    if not math.isfinite(phi):
+        return None, None, 'non_finite'
+    if not 0 < phi < 1:
+        return phi, None, 'outside_zero_one'
+    half_life = -math.log(2)/math.log(phi)
+    if not math.isfinite(half_life):
+        return phi, None, 'non_finite'
+    return phi, half_life, 'ok'
 
 
 def rolling_diagnostics(bars, window):
@@ -25,12 +49,15 @@ def rolling_diagnostics(bars, window):
         sample = adjusted[end-window:end]
         row = {'start': sample[0].date, 'end': sample[-1].date, 'observations': window,
                'alpha': None, 'beta': None, 'residual_std': None,
-               'last_residual': None, 'status': 'ok'}
+               'last_residual': None, 'ar1_phi': None, 'half_life_bars': None,
+               'persistence_status': 'not_calculated', 'status': 'ok'}
         try:
             alpha, beta = fit_ols(sample)
             residuals = [b.y-alpha-beta*b.x for b in sample]
+            phi, half_life, persistence_status = residual_persistence(residuals)
             row.update(alpha=alpha, beta=beta, residual_std=stdev(residuals),
-                       last_residual=residuals[-1])
+                       last_residual=residuals[-1], ar1_phi=phi, half_life_bars=half_life,
+                       persistence_status=persistence_status)
         except ValueError as exc:
             row['status'] = f'failed: {exc}'
         results.append(row)

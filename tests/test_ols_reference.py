@@ -32,6 +32,8 @@ class ReferenceOlsTests(unittest.TestCase):
             self.assertAlmostEqual(rows[start]['alpha'], reference.params[0], places=8)
             self.assertAlmostEqual(rows[start]['beta'], reference.params[1], places=10)
             self.assertAlmostEqual(rows[start]['residual_std'], np.std(reference.resid,ddof=1), places=10)
+            ar1 = sm.OLS(reference.resid[1:], sm.add_constant(reference.resid[:-1])).fit()
+            self.assertAlmostEqual(rows[start]['ar1_phi'], ar1.params[1], places=9)
 
 
 if __name__ == '__main__': unittest.main()

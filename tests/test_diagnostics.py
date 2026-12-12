@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from statarb.core import Bar
-from statarb.diagnostics import rolling_diagnostics
+from statarb.diagnostics import rolling_diagnostics, residual_persistence
 
 
 def series():
@@ -15,6 +15,22 @@ def series():
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_residual_persistence_and_undefined_cases(self):
+        phi, half_life, status = residual_persistence([4, 2, 1, .5, .25])
+        self.assertAlmostEqual(phi, .5)
+        self.assertAlmostEqual(half_life, 1)
+        self.assertEqual(status, 'ok')
+        phi, half_life, status = residual_persistence([1, 1, 1, 1])
+        self.assertIsNone(phi)
+        self.assertIsNone(half_life)
+        self.assertEqual(status, 'zero_variance')
+        for values in ([1, 2, 4, 8], [1, -1, 1, -1]):
+            phi, half_life, status = residual_persistence(values)
+            self.assertIsNotNone(phi)
+            self.assertIsNone(half_life)
+            self.assertEqual(status, 'outside_zero_one')
+        with self.assertRaises(ValueError): residual_persistence([1, float('nan'), 3])
+
     def test_known_fit_and_causality(self):
         bars = series()
         perfect = [Bar(b.date, b.x, 20+2*b.x) for b in bars]
