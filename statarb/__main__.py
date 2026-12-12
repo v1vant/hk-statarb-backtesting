@@ -1,10 +1,18 @@
-import argparse, csv, json, sys
+import argparse, csv, hashlib, json, sys
 from dataclasses import asdict
 from .core import Config, Costs, backtest, fit_ols, metrics
 from .data import read_csv, synthetic
 from .walkforward import walk_forward
 from .fees import read_schedule
 from pathlib import Path
+
+def file_hash(path):
+    if path is None: return None
+    digest=hashlib.sha256()
+    with open(path,'rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''): digest.update(chunk)
+    return digest.hexdigest()
+
 
 def main():
     p=argparse.ArgumentParser(description='Out-of-sample fixed-hedge pairs backtest')
@@ -31,9 +39,14 @@ def main():
     p.add_argument('--borrow-bps',type=float,default=300)
     p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars',help='borrow accrual per bar or ACT/365 calendar days')
     p.add_argument('--output',default='results.csv')
+    p.add_argument('--report',help='optional JSON experiment report with configuration and hashes')
     a=p.parse_args()
     input_paths=[Path(path).resolve() for path in (a.csv,a.fee_schedule,a.fee_schedule_x,a.fee_schedule_y) if path]
-    if Path(a.output).resolve() in input_paths: p.error('output must differ from input files')
+    outputs=[Path(a.output).resolve()]+([Path(a.report).resolve()] if a.report else [])
+    if len(set(outputs))!=len(outputs) or any(path in input_paths for path in outputs):
+        p.error('output and report paths must be distinct from one another and input files')
+    hashes={name:file_hash(path) for name,path in (('prices',a.csv),('fee_schedule',a.fee_schedule),
+                                                   ('fee_schedule_x',a.fee_schedule_x),('fee_schedule_y',a.fee_schedule_y))} if a.report else None
     bars=read_csv(a.csv) if a.csv else synthetic()
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
@@ -51,7 +64,17 @@ def main():
         folds,tail=[],0
     with open(a.output,'w',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
-    print(json.dumps({'strategy':a.strategy,'signal_mode':a.signal_mode,'fill_at':a.fill_at,'borrow_day_count':a.borrow_day_count,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'costs':asdict(costs),'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'folds':folds,'untested_tail_bars':tail,'output':a.output},indent=2))
+    summary={'strategy':a.strategy,'signal_mode':a.signal_mode,'fill_at':a.fill_at,'borrow_day_count':a.borrow_day_count,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'costs':asdict(costs),'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'folds':folds,'untested_tail_bars':tail,'output':a.output}
+    if a.report:
+        report={**summary,'schema_version':1,'config':asdict(config),'formation_bars':a.formation,
+                'walk_forward_bars':a.walk_forward_bars,'input_start':bars[0].date,'input_end':bars[-1].date,
+                'result_start':rows[0]['date'],'result_end':rows[-1]['date'],
+                'input_sha256':hashes,'output_sha256':file_hash(a.output),
+                'synthetic_parameters':{'n':500,'seed':42} if not a.csv else None,
+                'python_version':sys.version.split()[0]}
+        with open(a.report,'w',encoding='utf-8') as stream:
+            json.dump(report,stream,indent=2,allow_nan=False); stream.write('\n')
+    print(json.dumps(summary,indent=2,allow_nan=False))
 if __name__=='__main__':
     try:
         main()
