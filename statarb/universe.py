@@ -30,7 +30,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         raise ValueError('universe workflow does not support fixed leg-specific fee schedules')
     if len(names) < 2 or len(set(names)) != len(names) or any(not name for name in names):
         raise ValueError('at least two unique nonempty names required')
-    if not isinstance(formation, int) or not isinstance(test_size, int) or formation < max(20, config.lookback) or test_size < 3:
+    if type(formation) is not int or type(test_size) is not int or formation < max(20, config.lookback) or test_size < 3:
         raise ValueError('formation must be at least 20 and cover lookback; test_size must be at least three')
     if not math.isfinite(max_q) or not 0 <= max_q <= 1:
         raise ValueError('max_q must be between 0 and 1')

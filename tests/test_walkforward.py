@@ -10,6 +10,12 @@ class WalkForwardTests(unittest.TestCase):
         self.config=Config(lookback=10, entry=1.2, exit=.3, initial_cash=10000)
         self.costs=Costs(3,10,5,300)
 
+    def test_window_lengths_must_be_integers(self):
+        for formation,test_size in ((80.0,25),(80,25.0),(True,25),(80,True)):
+            with self.subTest(formation=formation,test_size=test_size):
+                with self.assertRaises(ValueError):
+                    walk_forward(self.bars,formation,test_size,self.config,self.costs)
+
     def test_disjoint_folds_and_carried_capital(self):
         rows, folds, tail=walk_forward(self.bars, 80, 25, self.config, self.costs)
         self.assertEqual(tail, 0)

@@ -108,7 +108,14 @@ class Config:
     fill_at: str = "close"
     borrow_day_count: str = "bars"
     def __post_init__(self):
-        if not all(isfinite(v) for v in (self.entry,self.exit,self.gross,self.initial_cash)) or self.strategy not in ('spread', 'ratio') or self.lookback < 2 or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0 or self.periods_per_year <= 0:
+        if type(self.lookback) is not int or self.lookback < 2:
+            raise ValueError('lookback must be an integer of at least two')
+        if type(self.periods_per_year) is not int or self.periods_per_year < 1:
+            raise ValueError('periods_per_year must be a positive integer')
+        values=(self.entry,self.exit,self.gross,self.initial_cash)
+        if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in values):
+            raise ValueError('entry, exit, gross and initial_cash must be finite numbers')
+        if self.strategy not in ('spread', 'ratio') or not (0 <= self.exit < self.entry) or not (0 < self.gross <= 1) or self.initial_cash <= 0:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
@@ -118,7 +125,7 @@ class Config:
             raise ValueError('fill_at must be close or open')
         if self.signal_mode not in ('reversion','momentum'):
             raise ValueError('signal_mode must be reversion or momentum')
-        if self.stop_z is not None and (not isfinite(self.stop_z) or self.stop_z <= self.entry):
+        if self.stop_z is not None and (isinstance(self.stop_z,bool) or not isinstance(self.stop_z,(int,float)) or not isfinite(self.stop_z) or self.stop_z <= self.entry):
             raise ValueError('stop_z must be finite and greater than entry')
         if self.max_holding_bars is not None and (type(self.max_holding_bars) is not int or self.max_holding_bars < 1):
             raise ValueError('max_holding_bars must be a positive integer or None')

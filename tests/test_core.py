@@ -38,6 +38,14 @@ class FrameworkTests(unittest.TestCase):
         with self.assertRaises(ValueError): fit_ols([Bar('2020-01-01',1,1),Bar('2020-01-01',2,2),Bar('2020-01-02',3,3)])
         with self.assertRaises(ValueError): Costs(tax_bps=-1)
         with self.assertRaises(ValueError): Config(entry=1,exit=1)
+    def test_config_rejects_invalid_numeric_types_at_construction(self):
+        for field,value in [('lookback',2.5),('lookback',True),('lookback',float('nan')),
+                            ('periods_per_year',252.5),('periods_per_year',True),
+                            ('entry',True),('entry','2'),('exit',None),('gross',False),
+                            ('initial_cash',float('inf')),('stop_z',True),('stop_z','3')]:
+            with self.subTest(field=field,value=value):
+                with self.assertRaises(ValueError): Config(**{field:value})
+
     def test_drawdown_includes_initial_capital(self):
         self.assertAlmostEqual(metrics([{'equity':90,'turnover':0,'fees':0,'borrow':0}],100)['max_drawdown'],-.1)
 if __name__=='__main__': unittest.main()

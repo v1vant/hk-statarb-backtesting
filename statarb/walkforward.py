@@ -12,7 +12,7 @@ def walk_forward(bars, formation, test_size, config, costs):
     left untested, rather than being fitted or silently credited as a return.
     """
     validate(bars)
-    if not isinstance(formation, int) or not isinstance(test_size, int):
+    if type(formation) is not int or type(test_size) is not int:
         raise ValueError('window lengths must be integers')
     if formation < max(3, config.lookback) or test_size < 3:
         raise ValueError('formation must cover lookback and test_size must be at least three')
