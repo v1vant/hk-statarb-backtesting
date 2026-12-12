@@ -182,6 +182,19 @@ The report records every candidate's validation result, selection, dates, fit, c
 
 Nested selection is **not** automatic pair selection, an overfitting correction, or proof of an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
 
+## Rolling relationship diagnostics
+
+For a preselected pair, inspect rolling formation-window OLS fits before fixing a model:
+
+```bash
+python3 -m statarb.diagnostics --csv prices.csv --formation-end 2023-12-29 \
+  --window 63 --output /tmp/rolling-diagnostics.csv
+```
+
+Each row fits `y = alpha + beta*x` through its ending close and reports the coefficients, sample residual standard deviation, and last in-sample residual. Zero-variance windows are marked failed. Supplied split factors are forward-adjusted from the beginning of the input, so coefficients stay in consistent split-adjusted units across windows; dividends are not adjusted. The command stops at the inclusive formation cutoff and ignores later prices. A row includes its ending close, so it cannot support an order filled at that same close without lookahead.
+
+These are descriptive diagnostics, not a formal structural-break or cointegration test. Rolling windows overlap, coefficients can vary because of sampling noise, and a stable-looking fit does not establish future stability. Predeclare the window and interpret the chart or table without repeatedly tuning it on the final holdout.
+
 ## Pair screening (optional)
 
 The base engine uses the standard library. For optional Engle–Granger screening, install the research dependency in a virtual environment:
