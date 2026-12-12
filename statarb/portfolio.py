@@ -1,11 +1,13 @@
-"""Walk-forward portfolio of disjoint pairs with isolated equal-capital sleeves."""
+"""Walk-forward portfolio of disjoint pairs with isolated capital sleeves."""
 from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 from dataclasses import asdict, replace
 from itertools import groupby
 from pathlib import Path
+from statistics import stdev
 from .bootstrap import file_hash
 from .core import Config, Costs, flat_rows, metrics
 from .fees import read_schedule, read_symbol_schedules
@@ -19,11 +21,42 @@ SUM_FIELDS=('equity','cash','turnover','buy_notional','sell_notional','fees','ta
             'execution_cost','impact_cost','borrow','borrow_x','borrow_y','dividend')
 
 
+def formation_relative_volatility(names, train, candidate, metadata, strategy):
+    """In-sample one-bar gross-normalized pair P&L proxy, adjusted for splits."""
+    if strategy not in ('spread','ratio') or len(train)<3:
+        raise ValueError('strategy must be spread or ratio and formation must contain at least three bars')
+    ix,iy=names.index(candidate['x']),names.index(candidate['y'])
+    beta=candidate['beta']; factor_x=factor_y=1.0; previous=None; returns=[]
+    for day,values in train:
+        if metadata is not None:
+            factor_x*=metadata[(day,names[ix])].split
+            factor_y*=metadata[(day,names[iy])].split
+        x,y=values[ix]*factor_x,values[iy]*factor_y
+        if not all(math.isfinite(value) and value>0 for value in (x,y)):
+            raise ValueError(f'invalid split-adjusted formation prices on {day}')
+        if previous is not None:
+            px,py=previous
+            if strategy=='spread':
+                numerator=(y-py)-beta*(x-px)
+                denominator=py+abs(beta)*px
+                if not math.isfinite(numerator) or not math.isfinite(denominator) or denominator<=0:
+                    raise ValueError(f'formation volatility overflow on {day}')
+                value=numerator/denominator
+            else:
+                value=((y/py-1)-(x/px-1))/2
+            if not math.isfinite(value): raise ValueError(f'formation volatility overflow on {day}')
+            returns.append(value)
+        previous=x,y
+    value=stdev(returns)
+    if not math.isfinite(value): raise ValueError('formation volatility is not finite')
+    return value
+
+
 def walk_forward_portfolio(names, observations, formation, test_size, config, costs, *, max_pairs=2,
                            max_q=.05, metadata=None, allow_missing=False, symbol_fees=None,
                            open_observations=None, fdr_method='bh', screen_method='cointegration',
-                           max_distance=.01):
-    """Select disjoint pairs greedily; allocate equal independent sleeves per fold.
+                           max_distance=.01, allocation_method='equal', volatility_floor=.0001):
+    """Select disjoint pairs greedily; allocate independent sleeves per fold.
 
     Returns portfolio daily rows, pair daily rows, fold reports and tail count.
     Each sleeve starts flat and closes on its fold's final selected fill. An
@@ -31,6 +64,10 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
     """
     if type(max_pairs) is not int or max_pairs<1:
         raise ValueError('max_pairs must be a positive integer')
+    if allocation_method not in ('equal','inverse_volatility'):
+        raise ValueError('allocation_method must be equal or inverse_volatility')
+    if isinstance(volatility_floor,bool) or not isinstance(volatility_floor,(int,float)) or not math.isfinite(volatility_floor) or volatility_floor<=0:
+        raise ValueError('volatility_floor must be finite and positive')
     opens=_validate_universe_inputs(names,observations,formation,test_size,config,costs,max_q,
                                     metadata,allow_missing,symbol_fees,open_observations,
                                     fdr_method,screen_method,max_distance)
@@ -49,14 +86,27 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
         fold_id=len(folds)+1
         sleeves=[]; pair_reports=[]
         if selected:
-            allocation=cash/len(selected)
-            for number,candidate in enumerate(selected,1):
+            if allocation_method=='inverse_volatility':
+                volatilities=[formation_relative_volatility(names,train,candidate,metadata,config.strategy) for candidate in selected]
+                effective=[max(volatility,volatility_floor) for volatility in volatilities]
+                smallest=min(effective)
+                raw_weights=[smallest/volatility for volatility in effective]
+                weights=[value/sum(raw_weights) for value in raw_weights]
+            else:
+                volatilities=[None]*len(selected)
+                weights=[1/len(selected)]*len(selected)
+            allocations=[cash*weight for weight in weights[:-1]]
+            allocations.append(cash-sum(allocations))
+            if any(not math.isfinite(value) or value<=0 for value in allocations):
+                raise ValueError('portfolio sleeve allocation is not finite and positive')
+            for number,(candidate,allocation,volatility) in enumerate(zip(selected,allocations,volatilities),1):
                 identifier=f'{fold_id}:{number}'
                 config_for_pair=replace(config,initial_cash=allocation)
                 result=_backtest_selected(candidate,names,train,test,config_for_pair,costs,metadata,symbol_fees,opens,fold_id)
                 pair_rows=[{**row,'fold':fold_id,'pair_id':identifier,'x':candidate['x'],'y':candidate['y']} for row in result]
                 pair_daily.extend(pair_rows); sleeves.append(result)
                 pair_reports.append({'pair_id':identifier,'selected':candidate,'initial_cash':allocation,
+                                     'allocation_weight':allocation/cash,'formation_volatility':volatility,
                                      'metrics':metrics(result,allocation,config.periods_per_year),
                                      'trades':summarize(trade_ledger(pair_rows))})
         else:
@@ -85,6 +135,8 @@ def main():
     p.add_argument('--allow-missing',action='store_true')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--max-pairs',type=int,default=2)
+    p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal')
+    p.add_argument('--volatility-floor',type=float,default=.0001,help='minimum formation volatility per bar for weighting')
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
     p.add_argument('--max-distance',type=float,default=.01)
@@ -131,13 +183,15 @@ def main():
         rows,pair_rows,folds,tail=walk_forward_portfolio(names,data,args.formation,args.test_size,config,costs,
                          max_pairs=args.max_pairs,max_q=args.max_q,metadata=metadata,allow_missing=args.allow_missing,
                          symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
-                         screen_method=args.screen_method,max_distance=args.max_distance)
+                         screen_method=args.screen_method,max_distance=args.max_distance,
+                         allocation_method=args.allocation,volatility_floor=args.volatility_floor)
         report={'input_sha256':file_hash(args.csv),'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
                 'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation_bars':args.formation,'test_size':args.test_size,'max_pairs':args.max_pairs,
+                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,

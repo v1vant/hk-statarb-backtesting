@@ -71,7 +71,7 @@ class PortfolioExposureTests(unittest.TestCase):
             for first,second in zip(a,b): w.writerow([first.date,first.x,first.y,second.x,second.y])
         cmd=[sys.executable,'-m','statarb.portfolio','--csv',source,'--formation','80','--test-size','25',
              '--lookback','10','--entry','1.2','--screen-method','distance','--max-distance','1',
-             '--output',self.portfolio,'--pair-daily',self.pairs,'--report',report]
+             '--allocation','inverse_volatility','--output',self.portfolio,'--pair-daily',self.pairs,'--report',report]
         subprocess.run(cmd,check=True,capture_output=True,text=True)
         risk=[sys.executable,'-m','statarb.portfolio_exposure','--portfolio',self.portfolio,
               '--pair-daily',self.pairs,'--selection-report',report,'--output',out]
