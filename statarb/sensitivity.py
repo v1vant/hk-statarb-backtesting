@@ -62,6 +62,7 @@ def main():
     parser.add_argument('--test-size',type=int,default=63)
     parser.add_argument('--strategy',choices=['spread','ratio'],default='spread')
     parser.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
+    parser.add_argument('--signal-scale',choices=['standard','mad'],default='standard',help='mean/stdev or median/MAD signal normalization')
     parser.add_argument('--fill-at',choices=['close','open'],default='close')
     parser.add_argument('--lookback',type=int,default=20)
     parser.add_argument('--entry',type=float,default=2.)
@@ -91,7 +92,7 @@ def main():
         if args.output and Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         bars=read_csv(args.csv) if args.csv else synthetic()
         if args.max_volume_fraction is not None: require_volume(bars)
-        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,
+        config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)

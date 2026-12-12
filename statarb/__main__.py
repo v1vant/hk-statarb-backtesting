@@ -20,6 +20,7 @@ def main():
     p.add_argument('--formation',type=int,default=200)
     p.add_argument('--strategy',choices=['spread','ratio'],default='spread')
     p.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
+    p.add_argument('--signal-scale',choices=['standard','mad'],default='standard',help='mean/stdev or median/MAD signal normalization')
     p.add_argument('--fill-at',choices=['open','close'],default='close',help='open requires x_open,y_open on each test row')
     p.add_argument('--walk-forward-bars',type=int,help='refit on rolling formation windows; liquidate at each test fold end')
     p.add_argument('--lookback',type=int,default=20)
@@ -52,7 +53,7 @@ def main():
     if a.max_volume_fraction is not None: require_volume(bars)
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
-    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction)
+    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,signal_scale=a.signal_scale,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction)
     alpha,beta=fit_ols(train) if a.strategy == "spread" else (0.0,1.0)
     schedule=read_schedule(a.fee_schedule) if a.fee_schedule else None
     x_schedule=read_schedule(a.fee_schedule_x) if a.fee_schedule_x else None
@@ -66,7 +67,7 @@ def main():
         folds,tail=[],0
     with open(a.output,'w',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
-    summary={'strategy':a.strategy,'signal_mode':a.signal_mode,'fill_at':a.fill_at,'borrow_day_count':a.borrow_day_count,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'costs':asdict(costs),'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'folds':folds,'untested_tail_bars':tail,'output':a.output}
+    summary={'strategy':a.strategy,'signal_mode':a.signal_mode,'signal_scale':a.signal_scale,'fill_at':a.fill_at,'borrow_day_count':a.borrow_day_count,'data':'csv' if a.csv else 'synthetic','formation_end':train[-1].date,'test_start':test[0].date,'alpha':alpha,'beta':beta,'costs':asdict(costs),'metrics':metrics(rows,config.initial_cash,config.periods_per_year),'folds':folds,'untested_tail_bars':tail,'output':a.output}
     if a.report:
         report={**summary,'schema_version':1,'config':asdict(config),'formation_bars':a.formation,
                 'walk_forward_bars':a.walk_forward_bars,'input_start':bars[0].date,'input_end':bars[-1].date,

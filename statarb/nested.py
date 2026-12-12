@@ -14,7 +14,7 @@ from .fees import read_schedule
 from .trades import trade_ledger
 
 REQUIRED={'id','strategy','signal_mode','lookback','entry','exit'}
-OPTIONAL={'stop_z','max_holding_bars','cooldown_bars'}
+OPTIONAL={'stop_z','max_holding_bars','cooldown_bars','signal_scale'}
 
 
 def prepare_candidates(specs, base):
@@ -24,7 +24,7 @@ def prepare_candidates(specs, base):
     out=[]; seen=set()
     for spec in specs:
         if not isinstance(spec,dict) or not REQUIRED.issubset(spec) or set(spec)-REQUIRED-OPTIONAL:
-            raise ValueError('candidate fields must include id,strategy,signal_mode,lookback,entry,exit and optional risk controls only')
+            raise ValueError('candidate fields must include id,strategy,signal_mode,lookback,entry,exit and optional signal_scale and risk controls only')
         ident=spec['id']
         if not isinstance(ident,str) or not ident.strip() or ident!=ident.strip() or ident in seen:
             raise ValueError('candidate ids must be unique nonempty strings without surrounding whitespace')
@@ -118,6 +118,7 @@ def main():
     p.add_argument('--min-trades',type=int,default=1)
     p.add_argument('--end-date',help='inclusive ISO date; later prices excluded from all calculations')
     p.add_argument('--fill-at',choices=['open','close'],default='close')
+    p.add_argument('--signal-scale',choices=['standard','mad'],default='standard',help='default normalization; candidates may override')
     p.add_argument('--initial-cash',type=float,default=1_000_000.)
     p.add_argument('--gross',type=float,default=1.)
     p.add_argument('--lot-x',type=int); p.add_argument('--lot-y',type=int)
@@ -145,7 +146,7 @@ def main():
         if args.end_date and not args.csv:
             bars=[bar for bar in bars if bar.date<=args.end_date]
         if args.max_volume_fraction is not None: require_volume(bars)
-        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,lot_x=args.lot_x,lot_y=args.lot_y)
+        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,signal_scale=args.signal_scale,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,lot_x=args.lot_x,lot_y=args.lot_y)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         xs=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         ys=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None

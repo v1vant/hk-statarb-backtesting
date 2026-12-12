@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from math import sqrt, isfinite, log, trunc
-from statistics import mean, stdev
+from statistics import mean, median, stdev
 from typing import Sequence
 from datetime import date
 from .fees import TaxSchedule
@@ -110,6 +110,7 @@ class Config:
     fill_at: str = "close"
     borrow_day_count: str = "bars"
     max_volume_fraction: float | None = None
+    signal_scale: str = "standard"
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -128,6 +129,8 @@ class Config:
             raise ValueError('borrow_day_count must be bars or calendar')
         if self.fill_at not in ('close','open'):
             raise ValueError('fill_at must be close or open')
+        if self.signal_scale not in ('standard','mad'):
+            raise ValueError('signal_scale must be standard or mad')
         if self.signal_mode not in ('reversion','momentum'):
             raise ValueError('signal_mode must be reversion or momentum')
         if self.stop_z is not None and (isinstance(self.stop_z,bool) or not isinstance(self.stop_z,(int,float)) or not isfinite(self.stop_z) or self.stop_z <= self.entry):
@@ -239,8 +242,13 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         z=None
         if len(spread) >= config.lookback:
             window=spread[-config.lookback:]
-            sd=stdev(window)
-            if sd > 1e-12: z=(window[-1]-mean(window))/sd
+            if config.signal_scale == 'mad':
+                center=median(window)
+                scale=1.482602218505602*median(abs(value-center) for value in window)
+            else:
+                center=mean(window)
+                scale=stdev(window)
+            if scale > 1e-12: z=(window[-1]-center)/scale
         old_state=state
         new_state=state
         exit_reason=''
