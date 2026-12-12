@@ -164,6 +164,24 @@ Daily results must come from the current framework version and contain raw closi
 
 Pass `--walk-forward-bars 63` to refit the spread model every 63 test bars using the immediately preceding formation window. Folds start flat, liquidate at the scheduled final bar’s selected fill (with costs), carry net capital forward, and do not overlap. An ending fragment of one or two bars is omitted and reported as `untested_tail_bars`. Formation may include earlier test periods, but never the current or future test period. For `ratio`, the same folds are used without OLS. JSON output reports every training/test date range, fit, and fold metrics. The last partial fold can be shorter than requested, provided it has at least three bars. Parameters and pair selection must themselves be chosen without inspecting these evaluation folds; for automatic per-fold pair screening, use the universe workflow below.
 
+### Nested walk-forward candidate selection
+
+For a **preselected pair**, `statarb.nested` chooses among a predeclared JSON list inside each outer fold:
+
+```bash
+python3 -m statarb.nested --candidates examples/nested_candidates.json --objective sharpe \
+  --formation 200 --validation 63 --test-size 63 \
+  --output /tmp/nested-daily.csv --report /tmp/nested-report.json
+```
+
+Supply `--csv pair.csv` for your own data; the example defaults to synthetic data. Each candidate explicitly specifies an `id`, `strategy`, `signal_mode`, `lookback`, `entry` and `exit`. Optional `stop_z`, `max_holding_bars` and `cooldown_bars` are candidate-specific. Other execution, capital and fee assumptions are common; up to 32 candidates are allowed. See the example file and `--help`.
+
+For each outer fold, the preceding formation window is divided into an earlier inner training sample and a later validation sample. Each candidate is fitted on inner training, traded and liquidated on validation, and scored by the explicitly selected `sharpe` or `total_return` objective. It must meet `--min-trades` (default 1 closed validation trade); undefined scores, insufficient trades, failed fits and simulated insolvencies are recorded rather than selected. The highest score wins; ties follow candidate-file order. If none qualifies, the outer fold stays in cash. The selected model is refitted on the **full** preceding formation window and traded on the next outer test fold, then liquidated. Net capital carries into the next fold; that known capital is also used for the next inner comparisons, so board-lot effects are reflected. Each fold starts flat and cooldowns reset.
+
+The report records every candidate's validation result, selection, dates, fit, costs and input hashes. The daily output includes the selected candidate and works with `statarb.trades`. An ending one- or two-bar fragment is reported as untested. To limit development to a date, pass `--end-date YYYY-MM-DD`; later price values are not parsed or used, although the entire date column is checked for ordering and the entire input file is hashed for provenance. This is not a security lock: keep a final holdout physically separate when practical.
+
+Nested selection is **not** automatic pair selection, an overfitting correction, or proof of an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
+
 ## Pair screening (optional)
 
 The base engine uses the standard library. For optional Engle–Granger screening, install the research dependency in a virtual environment:

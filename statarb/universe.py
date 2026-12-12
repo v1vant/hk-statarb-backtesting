@@ -7,7 +7,7 @@ import math
 import hashlib
 from pathlib import Path
 from dataclasses import asdict, replace
-from .core import Bar, Config, Costs, backtest, metrics
+from .core import Bar, Config, Costs, backtest, flat_rows, metrics
 from .bootstrap import file_hash
 from .screen import read_universe, screen
 from .fees import TaxSchedule, read_schedule, read_symbol_schedules
@@ -142,9 +142,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
             result = backtest(pair(test), selected['alpha'], selected['beta'],
                               replace(config, initial_cash=cash), fold_costs, pair(train), liquidate=True)
         else:
-            result = [{'date':day, 'x_price':None, 'y_price':None, 'x_fill':None, 'y_fill':None, 'equity_before_trade':cash, 'sizing_date':'', 'sizing_x':None, 'sizing_y':None, 'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0,
-                       'state':0, 'z':None, 'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0, 'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0, 'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0, 'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''}
-                      for day, _ in test]
+            result = flat_rows((day for day,_ in test),cash)
         rows.extend({**row, 'fold':fold_id, 'x':selected['x'] if selected else '',
                      'y':selected['y'] if selected else ''} for row in result)
         folds.append({'fold':fold_id, 'formation_start':train[0][0], 'formation_end':train[-1][0],

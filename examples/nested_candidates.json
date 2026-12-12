@@ -1,0 +1,5 @@
+[
+  {"id":"spread-reversion", "strategy":"spread", "signal_mode":"reversion", "lookback":20, "entry":1.5, "exit":0.5},
+  {"id":"ratio-reversion", "strategy":"ratio", "signal_mode":"reversion", "lookback":20, "entry":1.5, "exit":0.5},
+  {"id":"spread-breakout", "strategy":"spread", "signal_mode":"momentum", "lookback":20, "entry":1.5, "exit":0.5}
+]

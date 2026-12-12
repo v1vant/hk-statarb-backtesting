@@ -3,7 +3,11 @@ import random
 from datetime import date, timedelta
 from .core import Bar, validate
 
-def read_csv(path):
+def read_csv(path, end_date=None):
+    if end_date is not None:
+        try:
+            if date.fromisoformat(end_date).isoformat()!=end_date: raise ValueError
+        except (TypeError,ValueError): raise ValueError('end_date must be ISO YYYY-MM-DD') from None
     with open(path, newline='', encoding='utf-8-sig') as f:
         reader=csv.DictReader(f)
         if not {'date','x','y'}.issubset(reader.fieldnames or []): raise ValueError('CSV requires date,x,y columns')
@@ -22,13 +26,24 @@ def read_csv(path):
             if name not in row: return None
             try: return float(row[name])
             except (ValueError, TypeError): raise ValueError(f'{name} requires a value on every row') from None
-        bars=[Bar(r['date'],float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable'),
-                  number(r,'x_dividend',0.0),number(r,'y_dividend',0.0),
-                  number(r,'x_split',1.0),number(r,'y_split',1.0),
-                  x_open=optional_price(r,'x_open'),y_open=optional_price(r,'y_open'),
-                  x_borrow_limit=optional_borrow(r,'x_borrow_limit'),y_borrow_limit=optional_borrow(r,'y_borrow_limit'),
-                  x_borrow_bps=optional_borrow(r,'x_borrow_bps'),y_borrow_bps=optional_borrow(r,'y_borrow_bps'),
-                  x_recall=flag(r,'x_recall',False),y_recall=flag(r,'y_recall',False)) for r in reader]
+        bars=[]
+        previous_day=''
+        for r in reader:
+            day=r['date']
+            try:
+                if date.fromisoformat(day).isoformat()!=day: raise ValueError
+            except (TypeError,ValueError): raise ValueError('dates must be ISO YYYY-MM-DD') from None
+            if day<=previous_day: raise ValueError('dates must be strictly increasing')
+            previous_day=day
+            # Validate date ordering across the file, but do not parse values after the cutoff.
+            if end_date is not None and day>end_date: continue
+            bars.append(Bar(day,float(r['x']),float(r['y']),flag(r,'x_shortable'),flag(r,'y_shortable'),
+                            number(r,'x_dividend',0.0),number(r,'y_dividend',0.0),
+                            number(r,'x_split',1.0),number(r,'y_split',1.0),
+                            x_open=optional_price(r,'x_open'),y_open=optional_price(r,'y_open'),
+                            x_borrow_limit=optional_borrow(r,'x_borrow_limit'),y_borrow_limit=optional_borrow(r,'y_borrow_limit'),
+                            x_borrow_bps=optional_borrow(r,'x_borrow_bps'),y_borrow_bps=optional_borrow(r,'y_borrow_bps'),
+                            x_recall=flag(r,'x_recall',False),y_recall=flag(r,'y_recall',False)))
     validate(bars)
     return bars
 

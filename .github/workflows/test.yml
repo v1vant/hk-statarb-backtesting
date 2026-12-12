@@ -15,5 +15,6 @@ jobs:
       - run: python -m statarb --output /tmp/results.csv
       - run: python -m statarb --strategy ratio --walk-forward-bars 63 --output /tmp/walk.csv
       - run: python -m statarb --fill-at open --walk-forward-bars 63 --output /tmp/open.csv
+      - run: python -m statarb.nested --candidates examples/nested_candidates.json --objective sharpe --output /tmp/nested.csv --report /tmp/nested.json
       - run: python -m pip install -r requirements-research.txt
       - run: python -m unittest discover -s tests -v
