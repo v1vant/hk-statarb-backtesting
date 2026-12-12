@@ -1,0 +1,173 @@
+"""Nested strategy selection with formation-only universe pair screening."""
+from __future__ import annotations
+import argparse
+import csv
+import json
+from dataclasses import asdict, replace
+from pathlib import Path
+from .bootstrap import file_hash
+from .core import Config, Costs, InsolvencyError, flat_rows, metrics
+from .fees import read_schedule, read_symbol_schedules
+from .metadata import SymbolDay, read_metadata
+from .nested import prepare_candidates
+from .screen import read_universe
+from .trades import trade_ledger
+from .universe import walk_forward_universe
+
+
+def nested_universe(names, observations, formation, validation, test_size, base, costs, specs, *,
+                    objective='sharpe', min_trades=1, max_q=.05, metadata=None,
+                    allow_missing=False, symbol_fees=None, open_observations=None,
+                    fdr_method='bh', screen_method='cointegration', max_distance=.01):
+    """Select strategy on inner validation, then re-screen and trade outer fold.
+
+    Each inner candidate screens its pair only on inner formation, and each
+    outer fold re-screens using its complete, preceding formation window. Folds
+    start flat and carry net capital. One- or two-bar terminal tails are omitted.
+    """
+    candidates=prepare_candidates(specs,base)
+    if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
+    if type(min_trades) is not int or min_trades<0: raise ValueError('min_trades must be a nonnegative integer')
+    if any(type(v) is not int for v in (formation,validation,test_size)) or validation<3 or test_size<3:
+        raise ValueError('formation, validation and test_size must be integers; validation and test_size must be at least three')
+    if formation-validation<max(20,max(c.lookback for _,c in candidates)):
+        raise ValueError('inner formation must be at least 20 and cover all candidate lookbacks')
+    if len(observations)-formation<3: raise ValueError('not enough outer test bars')
+    if (base.fill_at=='open') != (open_observations is not None):
+        raise ValueError('open fills require open observations; omit them for close fills')
+    if open_observations is not None and (len(open_observations)!=len(observations) or
+            any(a[0]!=b[0] for a,b in zip(open_observations,observations))):
+        raise ValueError('open and close dates must match exactly')
+    if metadata is not None:
+        expected={(day,name) for day,_ in observations for name in names}
+        if set(metadata)!=expected or any(not isinstance(value,SymbolDay) for value in metadata.values()):
+            raise ValueError('metadata must cover every date and symbol exactly once')
+    def run(start,end,train_length,test_length,config):
+        data=observations[start:end]
+        subset=({(day,name):metadata[(day,name)] for day,_ in data for name in names} if metadata is not None else None)
+        opens=open_observations[start:end] if open_observations is not None else None
+        return walk_forward_universe(names,data,train_length,test_length,config,costs,max_q,
+                                     subset,allow_missing,symbol_fees,opens,fdr_method,screen_method,max_distance)
+    rows=[]; folds=[]; cash=base.initial_cash; start=formation
+    while len(observations)-start>=3:
+        end=min(start+test_size,len(observations))
+        train_start=start-formation
+        inner_length=formation-validation
+        choices=[]; best=None
+        for ident,template in candidates:
+            config=replace(template,initial_cash=cash)
+            try:
+                inner,inner_folds,_=run(train_start,start,inner_length,validation,config)
+            except InsolvencyError as exc:
+                choices.append({'id':ident,'status':'insolvent','score':None,
+                                'error':{'date':exc.day,'stage':exc.stage,'equity':exc.equity}})
+                continue
+            performance=metrics(inner,cash,config.periods_per_year)
+            count=sum(t['status']=='closed' for t in trade_ledger(inner))
+            score=performance[objective]
+            status='insufficient_trades' if count<min_trades else 'undefined_score' if score is None else 'ok'
+            choices.append({'id':ident,'status':status,'score':score if status=='ok' else None,
+                            'validation_metrics':performance,'closed_trades':count,
+                            'validation_pair':inner_folds[0]['selected'],
+                            'screen_candidates':inner_folds[0]['candidates']})
+            if status=='ok' and (best is None or score>best[0]): best=(score,ident,config)
+        fold_id=len(folds)+1
+        if best is None:
+            selected=None; outer_screen=None
+            result=[{**r,'x':'','y':''} for r in flat_rows((day for day,_ in observations[start:end]),cash)]
+        else:
+            _,selected,config=best
+            result,outer_folds,_=run(train_start,end,formation,end-start,config)
+            outer_screen=outer_folds[0]
+        rows.extend({**row,'fold':fold_id,'candidate':selected or ''} for row in result)
+        folds.append({'fold':fold_id,'inner_train_start':observations[train_start][0],
+                      'inner_train_end':observations[start-validation-1][0],
+                      'validation_start':observations[start-validation][0],
+                      'validation_end':observations[start-1][0],
+                      'outer_train_start':observations[train_start][0],
+                      'outer_train_end':observations[start-1][0],
+                      'test_start':observations[start][0],'test_end':observations[end-1][0],
+                      'selected':selected,'selection_score':best[0] if best else None,
+                      'candidates':choices,'outer_screen':outer_screen,
+                      'metrics':metrics(result,cash,base.periods_per_year)})
+        cash=result[-1]['equity']; start=end
+    return rows,folds,len(observations)-start
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--csv',required=True,help='wide date,symbol prices')
+    p.add_argument('--candidates',required=True,help='JSON predeclared candidate list')
+    p.add_argument('--metadata',help='per-date symbol metadata')
+    p.add_argument('--opens',help='wide open prices, required for open fills')
+    p.add_argument('--fill-at',choices=['open','close'],default='close')
+    p.add_argument('--allow-missing',action='store_true')
+    p.add_argument('--end-date',help='inclusive cutoff for prices, opens and metadata')
+    p.add_argument('--formation',type=int,default=200)
+    p.add_argument('--validation',type=int,default=63)
+    p.add_argument('--test-size',type=int,default=63)
+    p.add_argument('--objective',choices=['sharpe','total_return'],required=True)
+    p.add_argument('--min-trades',type=int,default=1)
+    p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
+    p.add_argument('--max-q',type=float,default=.05)
+    p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
+    p.add_argument('--max-distance',type=float,default=.01)
+    p.add_argument('--initial-cash',type=float,default=1_000_000.)
+    p.add_argument('--gross',type=float,default=1.)
+    p.add_argument('--lot-x',type=int); p.add_argument('--lot-y',type=int)
+    p.add_argument('--max-volume-fraction',type=float)
+    p.add_argument('--commission-bps',type=float,default=3.)
+    p.add_argument('--tax-bps',type=float,default=10.85)
+    p.add_argument('--slippage-bps',type=float,default=5.)
+    p.add_argument('--impact-bps',type=float,default=0.)
+    p.add_argument('--borrow-bps',type=float,default=300.)
+    p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars')
+    p.add_argument('--fee-schedule'); p.add_argument('--symbol-fees')
+    p.add_argument('--output',required=True); p.add_argument('--report',required=True)
+    args=p.parse_args()
+    try:
+        if args.fee_schedule and args.symbol_fees: raise ValueError('common and symbol fee schedules cannot be combined')
+        input_paths=[Path(v).resolve() for v in (args.csv,args.candidates,args.metadata,args.opens,args.fee_schedule,args.symbol_fees) if v]
+        outputs=[Path(args.output).resolve(),Path(args.report).resolve()]
+        if len(set(outputs))!=2 or any(path in input_paths for path in outputs):
+            raise ValueError('outputs must be distinct from one another and all inputs')
+        names,data=read_universe(args.csv,end=args.end_date,allow_missing=args.allow_missing)
+        open_data=None
+        if args.opens:
+            open_names,open_data=read_universe(args.opens,end=args.end_date,allow_missing=True)
+            if open_names!=names: raise ValueError('open and close symbol columns must match in order')
+        metadata=read_metadata(args.metadata,names,data,end_date=args.end_date) if args.metadata else None
+        with open(args.candidates,encoding='utf-8') as f: specs=json.load(f)
+        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,lot_x=args.lot_x,lot_y=args.lot_y,
+                    max_volume_fraction=args.max_volume_fraction,borrow_day_count=args.borrow_day_count)
+        common=read_schedule(args.fee_schedule) if args.fee_schedule else None
+        symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
+        costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,
+                    impact_bps_at_full_volume=args.impact_bps)
+        rows,folds,tail=nested_universe(names,data,args.formation,args.validation,args.test_size,base,costs,specs,
+                                      objective=args.objective,min_trades=args.min_trades,max_q=args.max_q,metadata=metadata,
+                                      allow_missing=args.allow_missing,symbol_fees=symbol_fees,open_observations=open_data,
+                                      fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance)
+        report={'input_sha256':file_hash(args.csv),'candidates_sha256':file_hash(args.candidates),
+                'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
+                'opens_sha256':file_hash(args.opens) if args.opens else None,
+                'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
+                'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
+                'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
+                'formation':args.formation,'validation':args.validation,'test_size':args.test_size,
+                'objective':args.objective,'min_trades':args.min_trades,'screen_method':args.screen_method,
+                'allow_missing':args.allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
+                'max_q':args.max_q if args.screen_method=='cointegration' else None,
+                'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
+                'max_distance':args.max_distance if args.screen_method=='distance' else None,
+                'base_config':asdict(base),'costs':asdict(costs),'candidate_specs':specs,
+                'metrics':metrics(rows,base.initial_cash,base.periods_per_year),'untested_tail_bars':tail,'folds':folds}
+        with open(args.output,'w',newline='',encoding='utf-8') as f:
+            writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
+        with open(args.report,'w',encoding='utf-8') as f: json.dump(report,f,indent=2,allow_nan=False); f.write('\n')
+    except (OSError,ValueError,TypeError,RuntimeError) as exc: p.error(str(exc))
+    print(json.dumps({'folds':len(folds),'selected_folds':sum(f['selected'] is not None for f in folds),
+                      'untested_tail_bars':tail,'output':args.output,'report':args.report},indent=2))
+
+
+if __name__=='__main__': main()

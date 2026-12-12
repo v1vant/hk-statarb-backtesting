@@ -204,13 +204,13 @@ python3 -m statarb.nested --candidates examples/nested_candidates.json --objecti
   --output /tmp/nested-daily.csv --report /tmp/nested-report.json
 ```
 
-Supply `--csv pair.csv` for your own data; the example defaults to synthetic data. Each candidate explicitly specifies an `id`, `strategy`, `signal_mode`, `lookback`, `entry` and `exit`. Optional `stop_z`, `max_holding_bars` and `cooldown_bars` are candidate-specific. Other execution, capital and fee assumptions are common; up to 32 candidates are allowed. See the example file and `--help`.
+Supply `--csv pair.csv` for your own data; the example defaults to synthetic data. Each candidate explicitly specifies an `id`, `strategy`, `signal_mode`, `lookback`, `entry` and `exit`. Optional `stop_z`, `max_holding_bars`, `cooldown_bars`, `signal_scale`, `signal_lag`, `max_entry_imbalance` and `max_trade_loss` are candidate-specific. Other execution, capital and fee assumptions are common; up to 32 candidates are allowed. See the example file and `--help`.
 
 For each outer fold, the preceding formation window is divided into an earlier inner training sample and a later validation sample. Each candidate is fitted on inner training, traded and liquidated on validation, and scored by the explicitly selected `sharpe` or `total_return` objective. It must meet `--min-trades` (default 1 closed validation trade); undefined scores, insufficient trades, failed fits and simulated insolvencies are recorded rather than selected. The highest score wins; ties follow candidate-file order. If none qualifies, the outer fold stays in cash. The selected model is refitted on the **full** preceding formation window and traded on the next outer test fold, then liquidated. Net capital carries into the next fold; that known capital is also used for the next inner comparisons, so board-lot effects are reflected. Each fold starts flat and cooldowns reset.
 
 The report records every candidate's validation result, selection, dates, fit, costs and input hashes. The daily output includes the selected candidate and works with `statarb.trades`. An ending one- or two-bar fragment is reported as untested. To limit development to a date, pass `--end-date YYYY-MM-DD`; later price values are not parsed or used, although the entire date column is checked for ordering and the entire input file is hashed for provenance. This is not a security lock: keep a final holdout physically separate when practical.
 
-Nested selection is **not** automatic pair selection, an overfitting correction, or proof of an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
+The fixed-pair nested workflow does not automatically select a pair, correct overfitting, or prove an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
 
 ## Serial-correlation risk diagnostic
 
@@ -338,6 +338,23 @@ Within each formation window, each leg is divided by its first formation price a
 Distance is an in-sample similarity measure, not a cointegration test, p-value, multiple-testing adjustment or proof of mean reversion. It is sensitive to the window's first price and can select spurious relationships; choose the universe, threshold and evaluation windows before testing and reserve a separate holdout.
 
 With the default cointegration method, each fold screens only the preceding formation window, selects the lowest adjusted p-value at or below `--max-q` among successful tests with a positive hedge ratio, and stays in cash if no pair qualifies. BH is the default; pass `--fdr-method by` to select using BY instead. Candidates tied on adjusted p-value keep column order. The same input column ordering determines test direction. Each universe fold starts flat and closes at its final bar’s selected fill; net capital carries forward. CSV rows identify the selected pair; the JSON report contains every candidate, fit, dates, parameters, costs and a SHA-256 hash of the source CSV. Reserve a separate final holdout and make all choices about the universe, screening, thresholds and parameters before examining it. The wide CSV has a fixed set of symbol columns. By default it requires a complete positive price grid; the optional sparse-price mode below accepts blank observations. Neither mode eliminates survivorship bias.
+
+### Nested strategy selection with universe screening
+
+Use `statarb.nested_universe` to evaluate predeclared strategies while re-selecting a universe pair within each fold:
+
+```bash
+python3 -m examples.make_synthetic_universe --output /tmp/universe.csv
+python3 -m statarb.nested_universe --csv /tmp/universe.csv \
+  --candidates examples/nested_candidates.json --objective total_return \
+  --screen-method distance --max-distance 0.01 \
+  --formation 200 --validation 63 --test-size 63 \
+  --output /tmp/nested-universe.csv --report /tmp/nested-universe.json
+```
+
+Each outer formation window is divided into inner formation and validation. For each candidate, the runner screens a pair using **only** inner formation, trades and liquidates it on validation, then chooses the highest eligible validation score; ties follow candidate-file order. If no candidate meets `--min-trades` and has a defined score, the outer fold stays in cash. The chosen strategy is then applied to a pair re-screened on the entire outer formation window. The outer pair can therefore differ from the validation pair. The next outer test is traded and liquidated independently, and net equity carries forward. A one- or two-bar final fragment is reported as untested.
+
+The report contains each validation pair, screening candidates, score, selected strategy, outer screen, dates and fold metrics. Both distance and optional cointegration screens are supported, along with cutoff, metadata, open-price, symbol-fee, borrow, volume and impact options; see `--help`. The output works with the trade ledger and other daily reports. This is one selected pair and one selected strategy per fold, not a multi-pair portfolio. It does not correct for trying many universes, candidates or research configurations, and repeatedly using outer results for tuning consumes them. Reserve a separate final holdout. Missing selected-pair test prices or unusable required volume abort the run rather than selecting a different pair using future information.
 
 ### Optional execution constraints
 

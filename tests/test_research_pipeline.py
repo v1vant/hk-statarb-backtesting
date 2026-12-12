@@ -64,6 +64,23 @@ class ResearchPipelineTests(unittest.TestCase):
             self.assertAlmostEqual(trades['summary']['closed_impact_cost'],details['metrics']['impact_cost'])
             self.assertAlmostEqual(trades['summary']['closed_tax'],details['metrics']['tax'])
             self.assertEqual(boot['observations'],50)
+            candidates=path('candidates.json'); nested_daily=path('nested.csv'); nested_report=path('nested.json')
+            with open(candidates,'w') as f:
+                json.dump([{'id':'spread','strategy':'spread','signal_mode':'reversion',
+                            'lookback':10,'entry':1.2,'exit':.3},
+                           {'id':'ratio','strategy':'ratio','signal_mode':'reversion',
+                            'lookback':10,'entry':1.2,'exit':.3}],f)
+            run('statarb.nested_universe','--csv',wide,'--metadata',meta,'--opens',opens,'--fill-at','open',
+                '--symbol-fees',fees,'--screen-method','distance','--max-distance','1','--candidates',candidates,
+                '--formation','80','--validation','20','--test-size','25','--objective','total_return',
+                '--min-trades','0','--max-volume-fraction','.1','--impact-bps','100',
+                '--output',nested_daily,'--report',nested_report)
+            nested_trades=run('statarb.trades','--csv',nested_daily,'--output',path('nested-trades.csv'))
+            with open(nested_report) as f: nested_details=json.load(f)
+            self.assertEqual(len(nested_details['folds']),2)
+            self.assertTrue(all(fold['selected'] is not None for fold in nested_details['folds']))
+            self.assertAlmostEqual(nested_trades['summary']['closed_net_pnl'],
+                                   nested_details['metrics']['total_return']*1000000,places=6)
             for row in daily_rows:
                 if row['signal_date']: self.assertLess(row['signal_date'],row['date'])
                 if row['sizing_date']: self.assertLess(row['sizing_date'],row['date'])
