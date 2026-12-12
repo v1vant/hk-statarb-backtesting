@@ -198,6 +198,19 @@ The report records every candidate's validation result, selection, dates, fit, c
 
 Nested selection is **not** automatic pair selection, an overfitting correction, or proof of an edge. Candidate definitions, objective, validation length and minimum trade count must be chosen in advance. Repeatedly changing them after examining outer folds makes those folds development data; reserve a separate final holdout. Short validation windows, multiple comparisons, costs, lot effects and regime shifts can make the chosen candidate unstable. No selection-adjusted p-value is calculated.
 
+## Serial-correlation risk diagnostic
+
+The standard Sharpe in the backtest annualizes daily volatility by the square root of 252. To inspect sensitivity to serial correlation, predeclare a lag count and run:
+
+```bash
+python3 -m statarb.serial_risk --csv results.csv --initial-equity 1000000 \
+  --lags 10 --output /tmp/serial-risk.json
+```
+
+The report includes per-lag return autocovariances and autocorrelations, plus naive and Bartlett-weighted long-run variance estimates with corresponding annualized arithmetic volatility and zero-risk-free Sharpe estimates. It uses the full-sample mean and divides every autocovariance by the number of returns; therefore the naive value differs slightly from the main engine's sample-standard-deviation Sharpe. The first return includes the change from the stated initial equity. As with the other daily reports, periods are treated as equally spaced observations.
+
+The Bartlett estimate is a long-run approximation, **not** an exact finite-year compounded-return volatility, confidence interval, significance test, or correction for strategy selection. Results depend heavily on the chosen lag, sample size and return stationarity; zero variance gives an undefined Sharpe. Do not select lags after inspecting a final holdout. See [Lo, The Statistics of Sharpe Ratios](https://alo.mit.edu/research-page/the-statistics-of-sharpe-ratios/) for why serial correlation affects Sharpe scaling.
+
 ## Passive benchmark
 
 To compare a fixed pair's backtest against a long-only buy-and-hold allocation, use the same price file and start on the strategy result's first date:
