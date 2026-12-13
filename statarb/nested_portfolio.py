@@ -21,7 +21,7 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
                      allow_missing=False, symbol_fees=None, open_observations=None,
                      fdr_method='bh', screen_method='cointegration', max_distance=.01,
                      same_group=False, min_avg_turnover=0., allocation_method='equal',
-                     volatility_floor=.0001, max_sleeve_fraction=None, pair_selection='greedy'):
+                     volatility_floor=.0001, max_sleeve_fraction=None, pair_selection='greedy', max_half_life=None):
     """Select a strategy on inner portfolio validation, then re-screen the outer portfolio."""
     candidates=prepare_candidates(specs,base)
     if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
@@ -49,7 +49,7 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
                     metadata=subset,allow_missing=allow_missing,symbol_fees=symbol_fees,open_observations=opens,
                     fdr_method=fdr_method,screen_method=screen_method,max_distance=max_distance,same_group=same_group,
                     min_avg_turnover=min_avg_turnover,allocation_method=allocation_method,volatility_floor=volatility_floor,
-                    max_sleeve_fraction=max_sleeve_fraction,pair_selection=pair_selection,_screen_cache=screen_cache)
+                    max_sleeve_fraction=max_sleeve_fraction,pair_selection=pair_selection,max_half_life=max_half_life,_screen_cache=screen_cache)
     rows=[]; pair_rows=[]; folds=[]; cash=base.initial_cash; start=formation
     while len(observations)-start>=3:
         end=min(start+test_size,len(observations)); train_start=start-formation; inner_length=formation-validation
@@ -121,6 +121,7 @@ def main():
     p.add_argument('--pair-selection',choices=['greedy','max_cardinality'],default='greedy')
     p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal'); p.add_argument('--volatility-floor',type=float,default=.0001)
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
+    p.add_argument('--max-half-life',type=float,help='maximum formation residual AR(1) half-life in bars')
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh'); p.add_argument('--max-distance',type=float,default=.01)
     p.add_argument('--initial-cash',type=float,default=1_000_000.); p.add_argument('--gross',type=float,default=1.)
     p.add_argument('--lot-x',type=int); p.add_argument('--lot-y',type=int); p.add_argument('--max-volume-fraction',type=float)
@@ -154,7 +155,7 @@ def main():
                     metadata=metadata,allow_missing=args.allow_missing,symbol_fees=symbol_fees,open_observations=opens,
                     fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance,
                     same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,allocation_method=args.allocation,
-                    volatility_floor=args.volatility_floor,max_sleeve_fraction=args.max_sleeve_fraction,pair_selection=args.pair_selection)
+                    volatility_floor=args.volatility_floor,max_sleeve_fraction=args.max_sleeve_fraction,pair_selection=args.pair_selection,max_half_life=args.max_half_life)
         report={'input_sha256':file_hash(args.csv),'candidates_sha256':file_hash(args.candidates),
                 'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
@@ -168,7 +169,7 @@ def main():
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
-                'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'allow_missing':args.allow_missing,
+                'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'max_half_life':args.max_half_life,'allow_missing':args.allow_missing,
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common','base_config':asdict(base),
                 'costs':asdict(costs),'candidate_specs':specs,'metrics':metrics(rows,base.initial_cash,base.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}

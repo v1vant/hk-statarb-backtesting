@@ -36,7 +36,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
                          capital_scales, fee_scales, borrow_scales, *, max_q=.05, metadata=None,
                          allow_missing=False, symbol_fees=None, open_observations=None,
                          fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0,
-                         portfolio_pairs=None, allocation_method='equal', volatility_floor=.0001, max_sleeve_fraction=None, pair_selection='greedy'):
+                         portfolio_pairs=None, allocation_method='equal', volatility_floor=.0001, max_sleeve_fraction=None, pair_selection='greedy', max_half_life=None):
     """Run a predeclared grid; screen only on formation data and preserve insolvencies."""
     if portfolio_pairs is not None and (type(portfolio_pairs) is not int or portfolio_pairs<1):
         raise ValueError('portfolio_pairs must be a positive integer or None')
@@ -61,7 +61,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
                 rows,folds,tail=walk_forward_universe(names,observations,formation,test_size,scenario_config,costs,max_q,
                                                       metadata,allow_missing,fees,open_observations,fdr_method,
                                                       screen_method,max_distance,same_group=same_group,
-                                                      min_avg_turnover=min_avg_turnover,_screen_cache=cache)
+                                                      min_avg_turnover=min_avg_turnover,max_half_life=max_half_life,_screen_cache=cache)
                 ledger=trade_ledger(rows)
             else:
                 rows,pair_rows,folds,tail=walk_forward_portfolio(
@@ -70,7 +70,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
                     fdr_method=fdr_method,screen_method=screen_method,max_distance=max_distance,
                     allocation_method=allocation_method,volatility_floor=volatility_floor,
                     same_group=same_group,min_avg_turnover=min_avg_turnover,
-                    max_sleeve_fraction=max_sleeve_fraction,pair_selection=pair_selection,_screen_cache=cache)
+                    max_sleeve_fraction=max_sleeve_fraction,pair_selection=pair_selection,max_half_life=max_half_life,_screen_cache=cache)
                 ledger=[trade for _,group in groupby(pair_rows,key=lambda row:row['pair_id'])
                         for trade in trade_ledger(list(group))]
             result.update(status='ok',metrics=metrics(rows,scenario_config.initial_cash,config.periods_per_year),
@@ -91,7 +91,7 @@ def universe_sensitivity(names, observations, formation, test_size, config, base
             'max_q':max_q if screen_method=='cointegration' else None,
             'fdr_method':fdr_method if screen_method=='cointegration' else None,
             'max_distance':max_distance if screen_method=='distance' else None,
-            'same_group':same_group,'min_avg_turnover':min_avg_turnover,'allow_missing':allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
+            'same_group':same_group,'min_avg_turnover':min_avg_turnover,'max_half_life':max_half_life,'allow_missing':allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
             'base_symbol_fees':{name:asdict(schedule) for name,schedule in symbol_fees.items()} if symbol_fees is not None else None,
             'input_start':observations[0][0],'input_end':observations[-1][0],
             'scenario_count':len(scenarios),'scenarios':scenarios}
@@ -113,6 +113,7 @@ def main():
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
     p.add_argument('--max-distance',type=float,default=.01)
+    p.add_argument('--max-half-life',type=float,help='maximum formation residual AR(1) half-life in bars')
     p.add_argument('--strategy',choices=['spread','ratio'],default='spread')
     p.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
     p.add_argument('--signal-scale',choices=['standard','mad'],default='standard'); p.add_argument('--signal-lag',type=int,default=1)
@@ -156,7 +157,7 @@ def main():
                                     symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
                                     screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,
                                     portfolio_pairs=args.portfolio_pairs,allocation_method=args.allocation,volatility_floor=args.volatility_floor,
-                                    pair_selection=args.pair_selection,
+                                    pair_selection=args.pair_selection,max_half_life=args.max_half_life,
                                     max_sleeve_fraction=args.max_sleeve_fraction)
         report.update(end_date=args.end_date,input_sha256=file_hash(args.csv),
                       metadata_sha256=file_hash(args.metadata) if args.metadata else None,

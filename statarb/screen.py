@@ -8,6 +8,7 @@ import math
 from datetime import date
 from pathlib import Path
 from .core import Bar, fit_ols
+from .diagnostics import residual_persistence
 
 
 def adjust_bh(pvalues):
@@ -85,6 +86,15 @@ def _pair_indices(names, allowed_pairs):
     return [(ix,iy) for ix,iy in pairs if (names[ix],names[iy]) in allowed]
 
 
+
+def _persistence_fields(bars, alpha, beta):
+    """Descriptive AR(1) fit on formation-only OLS residuals."""
+    try:
+        phi, half_life, status=residual_persistence([b.y-alpha-beta*b.x for b in bars])
+    except (ValueError, ArithmeticError):
+        phi, half_life, status=None, None, 'non_finite'
+    return {'ar1_phi':phi,'half_life_bars':half_life,'persistence_status':status}
+
 def screen(names, rows, *, sort_by='bh', allowed_pairs=None):
     """Test y on x in column order; errors count as p=1 for both corrections."""
     if sort_by not in ('bh','by'): raise ValueError('sort_by must be bh or by')
@@ -98,13 +108,15 @@ def screen(names, rows, *, sort_by='bh', allowed_pairs=None):
     for ix, iy in indices:
         bars = [Bar(day, values[ix], values[iy]) for day, values in rows]
         result = {'x': names[ix], 'y': names[iy], 'observations': len(bars),
-                  'alpha': None, 'beta': None, 'p_value': 1.0, 'status': 'ok'}
+                  'alpha': None, 'beta': None, 'p_value': 1.0, 'status': 'ok',
+                  'ar1_phi':None,'half_life_bars':None,'persistence_status':'not_calculated'}
         try:
             alpha, beta = fit_ols(bars)
             statistic, pvalue, _ = coint([b.y for b in bars], [b.x for b in bars], trend='c', autolag='aic')
             if not math.isfinite(float(statistic)) or not math.isfinite(float(pvalue)):
                 raise ValueError('non-finite test statistic or p-value')
             result.update(alpha=alpha, beta=beta, p_value=float(pvalue))
+            result.update(_persistence_fields(bars,alpha,beta))
         except (ValueError, ArithmeticError) as exc:
             result['status'] = f'failed: {exc}'
         results.append(result)
@@ -125,7 +137,8 @@ def distance_screen(names, rows, *, allowed_pairs=None):
     for ix,iy in _pair_indices(names,allowed_pairs):
         bars=[Bar(day,values[ix],values[iy]) for day,values in rows]
         result={'x':names[ix],'y':names[iy],'observations':len(bars),
-                'alpha':None,'beta':None,'distance':None,'status':'ok'}
+                'alpha':None,'beta':None,'distance':None,'status':'ok',
+                'ar1_phi':None,'half_life_bars':None,'persistence_status':'not_calculated'}
         try:
             alpha,beta=fit_ols(bars)
             x0,y0=bars[0].x,bars[0].y
@@ -133,6 +146,7 @@ def distance_screen(names, rows, *, allowed_pairs=None):
             if not all(math.isfinite(v) for v in (alpha,beta,distance)):
                 raise ValueError('non-finite fit or distance')
             result.update(alpha=alpha,beta=beta,distance=distance)
+            result.update(_persistence_fields(bars,alpha,beta))
         except (ValueError,ArithmeticError) as exc:
             result['status']=f'failed: {exc}'
         results.append(result)

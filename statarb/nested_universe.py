@@ -18,7 +18,7 @@ from .universe import walk_forward_universe
 def nested_universe(names, observations, formation, validation, test_size, base, costs, specs, *,
                     objective='sharpe', min_trades=1, max_validation_drawdown=None, max_q=.05, metadata=None,
                     allow_missing=False, symbol_fees=None, open_observations=None,
-                    fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0):
+                    fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0, max_half_life=None):
     """Select strategy on inner validation, then re-screen and trade outer fold.
 
     Each inner candidate screens its pair only on inner formation, and each
@@ -49,7 +49,7 @@ def nested_universe(names, observations, formation, validation, test_size, base,
         opens=open_observations[start:end] if open_observations is not None else None
         return walk_forward_universe(names,data,train_length,test_length,config,costs,max_q,
                                      subset,allow_missing,symbol_fees,opens,fdr_method,screen_method,max_distance,
-                                     same_group=same_group,min_avg_turnover=min_avg_turnover,_screen_cache=screen_cache)
+                                     same_group=same_group,min_avg_turnover=min_avg_turnover,max_half_life=max_half_life,_screen_cache=screen_cache)
     rows=[]; folds=[]; cash=base.initial_cash; start=formation
     while len(observations)-start>=3:
         end=min(start+test_size,len(observations))
@@ -119,6 +119,7 @@ def main():
     p.add_argument('--max-q',type=float,default=.05)
     p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
     p.add_argument('--max-distance',type=float,default=.01)
+    p.add_argument('--max-half-life',type=float,help='maximum formation residual AR(1) half-life in bars')
     p.add_argument('--initial-cash',type=float,default=1_000_000.)
     p.add_argument('--gross',type=float,default=1.)
     p.add_argument('--lot-x',type=int); p.add_argument('--lot-y',type=int)
@@ -155,7 +156,7 @@ def main():
                                       objective=args.objective,min_trades=args.min_trades,max_validation_drawdown=args.max_validation_drawdown,
                                       max_q=args.max_q,metadata=metadata,
                                       allow_missing=args.allow_missing,symbol_fees=symbol_fees,open_observations=open_data,
-                                      fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover)
+                                      fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,max_half_life=args.max_half_life)
         report={'input_sha256':file_hash(args.csv),'candidates_sha256':file_hash(args.candidates),
                 'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
@@ -164,7 +165,7 @@ def main():
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation':args.formation,'validation':args.validation,'test_size':args.test_size,
                 'objective':args.objective,'min_trades':args.min_trades,'max_validation_drawdown':args.max_validation_drawdown,'screen_method':args.screen_method,
-                'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'allow_missing':args.allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
+                'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'max_half_life':args.max_half_life,'allow_missing':args.allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
