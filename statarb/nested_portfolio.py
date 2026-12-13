@@ -126,6 +126,11 @@ def main():
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh'); p.add_argument('--max-distance',type=float,default=.01)
     p.add_argument('--initial-cash',type=float,default=1_000_000.); p.add_argument('--gross',type=float,default=1.)
     p.add_argument('--lot-x',type=int); p.add_argument('--lot-y',type=int); p.add_argument('--max-volume-fraction',type=float)
+    p.add_argument('--signal-scale',choices=['standard','mad'],default='standard',help='default normalization; candidates may override')
+    p.add_argument('--signal-lag',type=int,default=1,help='default delay; candidates may override')
+    p.add_argument('--max-entry-imbalance',type=float,help='default entry imbalance limit; candidates may override')
+    p.add_argument('--max-trade-loss',type=float,help='default prior-close loss stop; candidates may override')
+    p.add_argument('--take-profit',type=float,help='default prior-close profit target; candidates may override')
     p.add_argument('--commission-bps',type=float,default=3.); p.add_argument('--tax-bps',type=float,default=10.85)
     p.add_argument('--slippage-bps',type=float,default=5.); p.add_argument('--impact-bps',type=float,default=0.)
     p.add_argument('--borrow-bps',type=float,default=300.); p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars')
@@ -146,7 +151,9 @@ def main():
         metadata=read_metadata(args.metadata,names,data,end_date=args.end_date) if args.metadata else None
         with open(args.candidates,encoding='utf-8') as f: specs=json.load(f)
         base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,lot_x=args.lot_x,lot_y=args.lot_y,
-                    max_volume_fraction=args.max_volume_fraction,borrow_day_count=args.borrow_day_count)
+                    max_volume_fraction=args.max_volume_fraction,borrow_day_count=args.borrow_day_count,
+                    signal_scale=args.signal_scale,signal_lag=args.signal_lag,max_entry_imbalance=args.max_entry_imbalance,
+                    max_trade_loss=args.max_trade_loss,take_profit=args.take_profit)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,impact_bps_at_full_volume=args.impact_bps)
@@ -172,7 +179,8 @@ def main():
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,
                 'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'max_half_life':args.max_half_life,'min_half_life':args.min_half_life,'allow_missing':args.allow_missing,
                 'fee_policy':'per_symbol' if symbol_fees is not None else 'common','base_config':asdict(base),
-                'costs':asdict(costs),'candidate_specs':specs,'metrics':metrics(rows,base.initial_cash,base.periods_per_year),
+                'costs':asdict(costs),'candidate_specs':specs,
+                'effective_candidate_configs':{ident:asdict(config) for ident,config in prepare_candidates(specs,base)},'metrics':metrics(rows,base.initial_cash,base.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as f:
             writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)

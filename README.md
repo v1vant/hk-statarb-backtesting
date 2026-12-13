@@ -147,7 +147,7 @@ These example opens equal the previous close and contain no realistic gaps. Comp
 
 ### Optional risk controls
 
-Pair, universe, portfolio and sensitivity commands accept `--stop-z`, `--max-trade-loss`, `--take-profit`, `--max-holding-bars` and `--cooldown-bars`. They default to disabled except cooldown, which defaults to zero. Nested runners accept these controls in candidate specifications; the fixed-pair nested command also accepts `--max-trade-loss` and `--take-profit` as defaults:
+Pair, universe, portfolio and sensitivity commands accept `--stop-z`, `--max-trade-loss`, `--take-profit`, `--max-holding-bars` and `--cooldown-bars`. They default to disabled except cooldown, which defaults to zero. Nested runners accept these controls in candidate specifications and accept `--max-trade-loss` and `--take-profit` as shared defaults:
 
 ```bash
 python3 -m statarb --entry 1.5 --stop-z 3 --max-holding-bars 20 --cooldown-bars 3 --output /tmp/risk-example.csv
@@ -230,7 +230,7 @@ python3 -m statarb.nested --candidates examples/nested_candidates.json --objecti
   --output /tmp/nested-daily.csv --report /tmp/nested-report.json
 ```
 
-Supply `--csv pair.csv` for your own data; the example defaults to synthetic data. Each candidate explicitly specifies an `id`, `strategy`, `signal_mode`, `lookback`, `entry` and `exit`. Optional `stop_z`, `max_holding_bars`, `cooldown_bars`, `signal_scale`, `signal_lag`, `max_entry_imbalance`, `max_trade_loss` and `take_profit` are candidate-specific. Other execution, capital and fee assumptions are common; up to 32 candidates are allowed. See the example file and `--help`.
+Supply `--csv pair.csv` for your own data; the example defaults to synthetic data. Each candidate explicitly specifies an `id`, `strategy`, `signal_mode`, `lookback`, `entry` and `exit`. Optional `stop_z`, `max_holding_bars`, `cooldown_bars`, `signal_scale`, `signal_lag`, `max_entry_imbalance`, `max_trade_loss` and `take_profit` are candidate-specific. The three nested commands also accept `--signal-scale`, `--signal-lag`, `--max-entry-imbalance`, `--max-trade-loss` and `--take-profit` as shared defaults; a candidate field overrides the corresponding default, including an explicit `null` to disable an optional control. Reports include `effective_candidate_configs` showing the resolved settings before fold-specific capital is applied. Other execution, capital and fee assumptions are common; up to 32 candidates are allowed. See the example file and `--help`.
 
 For each outer fold, the preceding formation window is divided into an earlier inner training sample and a later validation sample. Each candidate is fitted on inner training, traded and liquidated on validation, and scored by the explicitly selected `sharpe` or `total_return` objective. It must meet `--min-trades` (default 1 closed validation trade); undefined scores, insufficient trades, failed fits and simulated insolvencies are recorded rather than selected. The highest score wins; ties follow candidate-file order. If none qualifies, the outer fold stays in cash. The selected model is refitted on the **full** preceding formation window and traded on the next outer test fold, then liquidated. Net capital carries into the next fold; that known capital is also used for the next inner comparisons, so board-lot effects are reflected. Each fold starts flat and cooldowns reset.
 

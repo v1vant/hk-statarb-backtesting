@@ -182,7 +182,8 @@ def main():
                 'end_date':args.end_date,'input_start':bars[0].date,'input_end':bars[-1].date,
                 'formation':args.formation,'validation':args.validation,'test_size':args.test_size,
                 'objective':args.objective,'min_trades':args.min_trades,'max_validation_drawdown':args.max_validation_drawdown,'base_config':asdict(base),
-                'candidate_specs':specs,'costs':asdict(costs),'metrics':metrics(rows,base.initial_cash,base.periods_per_year),
+                'candidate_specs':specs,'effective_candidate_configs':{ident:asdict(config) for ident,config in prepare_candidates(specs,base)},
+                'costs':asdict(costs),'metrics':metrics(rows,base.initial_cash,base.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as f:
             writer=csv.DictWriter(f,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
