@@ -71,8 +71,8 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
         if merged['dates']!=len(price_rows) or merged['missing']['X']['close']:
             raise RuntimeError('installed merge adapter produced unexpected coverage')
         with open(path('reference.csv'),'w',newline='',encoding='utf-8') as f:
-            writer=csv.writer(f); writer.writerow(['symbol','effective_date','eligible','shortable','lot'])
-            writer.writerows([[symbol,'2023-01-01',1,1,1] for symbol in ('X','Y')])
+            writer=csv.writer(f); writer.writerow(['symbol','effective_date','eligible','shortable','lot','known_date'])
+            writer.writerows([[symbol,'2023-01-01',1,1,1,'2022-12-31'] for symbol in ('X','Y')])
         with open(path('actions.csv'),'w',newline='',encoding='utf-8') as f:
             writer=csv.writer(f); writer.writerow(['date','symbol','dividend','split'])
             for row in price_rows:

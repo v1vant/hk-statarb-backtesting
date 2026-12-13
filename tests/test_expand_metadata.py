@@ -69,14 +69,43 @@ class ExpandMetadataTests(unittest.TestCase):
         self.write(self.ref,self.ref_header,bad)
         with self.assertRaisesRegex(ValueError,'invalid reference'): expand(self.prices,self.ref,self.actions)
 
+    def test_known_dates_prevent_backdating_and_preserve_trace(self):
+        header=self.ref_header+['known_date']
+        rows=[row+[known] for row,known in zip(self.ref_rows,
+            ['2023-12-30','2024-01-03','2024-01-31','2024-01-01'])]
+        self.write(self.ref,header,rows)
+        names,observations,columns,expanded=expand(self.prices,self.ref,self.actions)
+        self.assertIn('reference_known_date',columns)
+        indexed={(r['date'],r['symbol']):r for r in expanded}
+        self.assertEqual(indexed[('2024-01-03','0005.HK')]['reference_known_date'],'2023-12-30')
+        self.assertEqual(indexed[('2024-01-04','0005.HK')]['reference_known_date'],'2024-01-03')
+        output=self.path('dated-metadata.csv')
+        with open(output,'w',newline='') as f:
+            writer=csv.DictWriter(f,fieldnames=columns); writer.writeheader(); writer.writerows(expanded)
+        self.assertEqual(len(read_metadata(output,names,observations)),8)
+        future=[list(row) for row in rows]; future[2][2]=1  # effective after the entire price grid
+        self.write(self.ref,header,future)
+        self.assertEqual(expand(self.prices,self.ref,self.actions)[3],expanded)
+        late=[list(row) for row in rows]; late[1][-1]='2024-01-05'
+        self.write(self.ref,header,late)
+        with self.assertRaisesRegex(ValueError,'known_date is after effective_date'):
+            expand(self.prices,self.ref,self.actions)
+        missing=[list(row) for row in rows]; missing[0][-1]=''
+        self.write(self.ref,header,missing)
+        with self.assertRaisesRegex(ValueError,'ISO'):
+            expand(self.prices,self.ref,self.actions)
+
     def test_cli_provenance_and_output_guard(self):
         output=self.path('metadata.csv'); report=self.path('report.json')
+        dated=[row+['2023-12-01'] for row in self.ref_rows]
+        self.write(self.ref,self.ref_header+['known_date'],dated)
         cmd=[sys.executable,'-m','statarb.expand_metadata','--prices',self.prices,'--reference',self.ref,
              '--actions',self.actions,'--output',output,'--report',report]
         result=subprocess.run(cmd,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         with open(report) as f: info=json.load(f)
         self.assertEqual(info['metadata_rows'],8); self.assertEqual(len(info['output_sha256']),64)
+        self.assertIn('reference_known_date',info['columns'])
         names,observations=read_universe(self.prices,allow_missing=True)
         self.assertEqual(len(read_metadata(output,names,observations)),8)
         bad=cmd[:]; bad[bad.index(output)]=self.ref

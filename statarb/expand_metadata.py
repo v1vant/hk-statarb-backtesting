@@ -38,13 +38,16 @@ def _reader(path, required, optional):
 
 def _reference(path, names):
     required={'symbol','effective_date','eligible','shortable','lot'}
-    stream,reader,columns=_reader(path,required,REFERENCE_OPTIONAL)
+    stream,reader,columns=_reader(path,required,(*REFERENCE_OPTIONAL,'known_date'))
     histories={name:[] for name in names}
     try:
         for row in reader:
             if None in row or any(v is None for v in row.values()): raise ValueError('reference row has wrong field count')
             name=row['symbol']; day=_date(row['effective_date'])
             if name not in histories: raise ValueError(f'unknown reference symbol {name}')
+            known=_date(row['known_date']) if 'known_date' in columns else None
+            if known is not None and known>day:
+                raise ValueError(f'reference known_date is after effective_date for {name} on {day}')
             if histories[name] and day<=histories[name][-1][0]:
                 raise ValueError(f'reference dates must increase for {name}')
             try:
@@ -55,10 +58,10 @@ def _reference(path, names):
                     tradable=_flag(row['tradable'],'tradable') if 'tradable' in columns else None,
                     dividend_withholding=float(row['dividend_withholding']) if 'dividend_withholding' in columns else None)
             except (TypeError,ValueError) as exc: raise ValueError(f'invalid reference for {name} on {day}: {exc}') from exc
-            histories[name].append((day,item))
+            histories[name].append((day,item,known))
     finally: stream.close()
     if any(not history for history in histories.values()): raise ValueError('reference must cover every price symbol')
-    return histories,[name for name in REFERENCE_OPTIONAL if name in columns]
+    return histories,[name for name in REFERENCE_OPTIONAL if name in columns], 'known_date' in columns
 
 
 def _actions(path, names, dates):
@@ -88,18 +91,20 @@ def expand(prices_path, reference_path, actions_path):
     """Use the latest effective reference per date; never fill action events."""
     names,observations=read_universe(prices_path,allow_missing=True)
     dates=[day for day,_ in observations]
-    histories,ref_fields=_reference(reference_path,names)
+    histories,ref_fields,has_known_dates=_reference(reference_path,names)
     actions,action_fields=_actions(actions_path,names,dates)
-    reference_dates={name:[day for day,_ in histories[name]] for name in names}
+    reference_dates={name:[day for day,_,_ in histories[name]] for name in names}
     columns=['date','symbol','eligible','shortable','lot','dividend','split',*ref_fields,*action_fields,'reference_effective_date']
+    if has_known_dates: columns.append('reference_known_date')
     rows=[]
     for day in dates:
         for name in names:
             index=bisect_right(reference_dates[name],day)-1
             if index<0: raise ValueError(f'no reference record for {name} on {day}')
-            effective,ref=histories[name][index]; action=actions[(day,name)]
+            effective,ref,known=histories[name][index]; action=actions[(day,name)]
             row={'date':day,'symbol':name,'eligible':int(ref.eligible),'shortable':int(ref.shortable),
                  'lot':ref.lot,'dividend':action.dividend,'split':action.split,'reference_effective_date':effective}
+            if has_known_dates: row['reference_known_date']=known
             for field in ref_fields:
                 value=getattr(ref,field); row[field]=int(value) if field=='tradable' else value
             for field in action_fields: row[field]=int(getattr(action,field))
