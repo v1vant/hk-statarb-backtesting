@@ -38,9 +38,32 @@ def _flows(row, fields):
             raise ValueError(f'invalid negative {field} on {row.get("date")}')
     return values
 
-def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=1.0):
+
+def read_groups(path):
+    """Read explicit daily group classifications; do not forward-fill."""
+    groups={}
+    with open(path,newline='',encoding='utf-8-sig') as f:
+        reader=csv.DictReader(f); columns=reader.fieldnames or []
+        if not {'date','symbol','group'}.issubset(columns) or len(columns)!=len(set(columns)):
+            raise ValueError('group metadata requires unique date,symbol,group columns')
+        for row in reader:
+            if None in row: raise ValueError('extra group metadata fields')
+            day=_date(row['date']); symbol=row['symbol']; group=row['group']
+            if not symbol or symbol!=symbol.strip() or not group or group!=group.strip():
+                raise ValueError(f'invalid group metadata on {day}')
+            key=(day,symbol)
+            if key in groups: raise ValueError(f'duplicate group metadata for {symbol} on {day}')
+            groups[key]=group
+    if not groups: raise ValueError('group metadata is empty')
+    return groups
+
+def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=1.0, *, groups=None):
     """Reconcile a portfolio CSV, its sleeve rows and the original fold report."""
     if not math.isfinite(gross_limit) or gross_limit<0: raise ValueError('gross_limit must be finite and nonnegative')
+    if groups is not None and (not isinstance(groups,dict) or any(not isinstance(key,tuple) or len(key)!=2 or not isinstance(key[0],str) or not isinstance(key[1],str) or not key[1] or key[1]!=key[1].strip() or not isinstance(value,str) or not value or value!=value.strip() for key,value in groups.items())):
+        raise ValueError('groups must map date,symbol keys to nonempty group names')
+    if groups is not None:
+        for day,_ in groups: _date(day)
     folds={}
     if not isinstance(selection_report,dict) or not isinstance(selection_report.get('folds'),list):
         raise ValueError('selection report must contain folds')
@@ -141,15 +164,38 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
         largest=max((abs(value) for value in notionals.values()),default=0.0)/portfolio['equity']
         if not all(math.isfinite(v) for v in (gross,net,largest)):
             raise ValueError(f'exposure overflow on {day}')
-        daily.append({'date':day,'fold':fold,'equity':portfolio['equity'],'reserve_cash':portfolio['reserve_cash'],'open_pairs':portfolio['open_pairs'],
-                      'gross_exposure':gross,'net_exposure':net,'largest_symbol_exposure':largest,
-                      'gross_limit_exceeded':gross>gross_limit,'symbol_notionals':notionals})
-    return {'start':daily[0]['date'],'end':daily[-1]['date'],'bars':len(daily),'gross_limit':gross_limit,
+        entry={'date':day,'fold':fold,'equity':portfolio['equity'],'reserve_cash':portfolio['reserve_cash'],'open_pairs':portfolio['open_pairs'],
+               'gross_exposure':gross,'net_exposure':net,'largest_symbol_exposure':largest,
+               'gross_limit_exceeded':gross>gross_limit,'symbol_notionals':notionals}
+        if groups is not None:
+            grouped=defaultdict(list)
+            for symbol,value in notionals.items():
+                if (day,symbol) not in groups: raise ValueError(f'missing group for {symbol} on {day}')
+                grouped[groups[(day,symbol)]].append(value)
+            breakdown={}
+            for group,values in sorted(grouped.items()):
+                try:
+                    long_value=math.fsum(max(value,0) for value in values)
+                    short_value=math.fsum(max(-value,0) for value in values)
+                except OverflowError:
+                    raise ValueError(f'group exposure overflow on {day}') from None
+                breakdown[group]={'long':long_value/portfolio['equity'],'short':short_value/portfolio['equity'],
+                                  'gross':(long_value+short_value)/portfolio['equity'],
+                                  'net':(long_value-short_value)/portfolio['equity']}
+                if not all(math.isfinite(v) for v in breakdown[group].values()):
+                    raise ValueError(f'group exposure overflow on {day}')
+            entry['group_exposures']=breakdown
+        daily.append(entry)
+    result={'start':daily[0]['date'],'end':daily[-1]['date'],'bars':len(daily),'gross_limit':gross_limit,
             'reconciled_flow_fields':[field for field in flow_fields if field in portfolio_flows],
             'maximum_gross_exposure':max(row['gross_exposure'] for row in daily),
             'maximum_absolute_net_exposure':max(abs(row['net_exposure']) for row in daily),
             'maximum_symbol_exposure':max(row['largest_symbol_exposure'] for row in daily),
             'bars_above_gross_limit':sum(row['gross_limit_exceeded'] for row in daily),'daily':daily}
+    if groups is not None:
+        result['maximum_group_gross_exposure']=max((item['gross'] for row in daily for item in row['group_exposures'].values()),default=0.0)
+        result['maximum_absolute_group_net_exposure']=max((abs(item['net']) for row in daily for item in row['group_exposures'].values()),default=0.0)
+    return result
 
 
 def main():
@@ -158,15 +204,18 @@ def main():
     parser.add_argument('--pair-daily',required=True,help='portfolio pair sleeve daily CSV')
     parser.add_argument('--selection-report',required=True,help='portfolio fold JSON report')
     parser.add_argument('--gross-limit',type=float,default=1.)
+    parser.add_argument('--group-metadata',help='daily date,symbol,group CSV, without forward filling')
     parser.add_argument('--output',required=True)
     args=parser.parse_args()
     try:
-        inputs=[Path(path).resolve() for path in (args.portfolio,args.pair_daily,args.selection_report)]
+        inputs=[Path(path).resolve() for path in (args.portfolio,args.pair_daily,args.selection_report,args.group_metadata) if path]
         if Path(args.output).resolve() in inputs: raise ValueError('output must differ from input files')
         with open(args.selection_report,encoding='utf-8') as f: selection=json.load(f)
-        result=portfolio_exposure(args.portfolio,args.pair_daily,selection,args.gross_limit)
+        groups=read_groups(args.group_metadata) if args.group_metadata else None
+        result=portfolio_exposure(args.portfolio,args.pair_daily,selection,args.gross_limit,groups=groups)
         result.update(portfolio_sha256=file_hash(args.portfolio),pair_daily_sha256=file_hash(args.pair_daily),
-                      selection_report_sha256=file_hash(args.selection_report))
+                      selection_report_sha256=file_hash(args.selection_report),
+                      group_metadata_sha256=file_hash(args.group_metadata) if args.group_metadata else None)
         with open(args.output,'w',encoding='utf-8') as f: json.dump(result,f,indent=2,allow_nan=False); f.write('\n')
     except (OSError,ValueError,TypeError) as exc: parser.error(str(exc))
     print(json.dumps({k:v for k,v in result.items() if k!='daily'},indent=2))

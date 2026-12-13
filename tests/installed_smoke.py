@@ -87,8 +87,12 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
             '--min-trades','0','--screen-method','distance','--max-distance','1','--max-pairs','2',
             '--pair-selection','max_cardinality','--output',path('daily.csv'),
             '--pair-daily',path('sleeves.csv'),'--report',path('portfolio.json'),'--trades',path('trades.csv'))
+        with open(path('groups.csv'),'w',newline='',encoding='utf-8') as f:
+            writer=csv.writer(f); writer.writerow(['date','symbol','group'])
+            for row in price_rows:
+                for symbol in ('X','Y','Z','W'): writer.writerow([row['date'],symbol,'A' if symbol in ('X','Y') else 'B'])
         run('statarb.portfolio_exposure','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
-            '--selection-report',path('portfolio.json'),'--output',path('exposure.json'))
+            '--selection-report',path('portfolio.json'),'--group-metadata',path('groups.csv'),'--output',path('exposure.json'))
         run('statarb.portfolio_liquidity','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
             '--selection-report',path('portfolio.json'),'--symbol-volumes',path('volumes.csv'),
             '--output',path('liquidity.json'))

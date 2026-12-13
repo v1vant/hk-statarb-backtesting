@@ -499,6 +499,8 @@ python3 -m statarb.portfolio_exposure --portfolio /tmp/portfolio.csv \
   --output /tmp/portfolio-exposure.json
 ```
 
+To inspect sector or other classification concentration, add `--group-metadata /data/groups.csv` to the exposure command. The file must contain `date,symbol,group` rows with an explicit group for every selected symbol on every relevant portfolio date; the complete dated metadata file can be used if it contains `group`. The report adds per-date long, short, gross and net exposures for each group, expressed as fractions of portfolio equity, plus maximum group gross and absolute net exposures. It rejects missing or duplicate classifications rather than filling them, and records the input hash. Group labels are user-supplied and can change by date; they must be appropriate to the historical observation. These are marked notional exposures, not beta-adjusted exposures, limits, intraday peaks or guarantees of diversification.
+
 To audit prior-volume order sizes across all portfolio sleeves, supply a wide symbol-volume file:
 
 ```bash

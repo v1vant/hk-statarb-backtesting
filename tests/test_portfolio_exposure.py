@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from statarb.data import synthetic
-from statarb.portfolio_exposure import portfolio_exposure
+from statarb.portfolio_exposure import portfolio_exposure, read_groups
 
 
 class PortfolioExposureTests(unittest.TestCase):
@@ -62,6 +62,43 @@ class PortfolioExposureTests(unittest.TestCase):
         result=portfolio_exposure(self.portfolio,self.pairs,self.selection)
         self.assertEqual(result['maximum_gross_exposure'],0)
         self.assertEqual(result['daily'][0]['symbol_notionals'],{})
+
+    def test_dated_group_exposure_and_missing_classification(self):
+        groups={(day,symbol):('banks' if symbol in ('A','C') else 'other')
+                for day in ('2024-01-02','2024-01-03') for symbol in ('A','B','C','D')}
+        groups[('2024-01-03','A')]='new_group'
+        result=portfolio_exposure(self.portfolio,self.pairs,self.selection,groups=groups)
+        first=result['daily'][0]['group_exposures']
+        self.assertEqual(first['banks'],{'long':.2,'short':0.0,'gross':.2,'net':.2})
+        self.assertEqual(first['other'],{'long':0.0,'short':.2,'gross':.2,'net':-.2})
+        self.assertAlmostEqual(sum(g['gross'] for g in first.values()),result['daily'][0]['gross_exposure'])
+        self.assertAlmostEqual(sum(g['net'] for g in first.values()),result['daily'][0]['net_exposure'])
+        self.assertEqual(result['daily'][1]['group_exposures']['new_group']['gross'],0)
+        self.assertEqual(result['daily'][2]['group_exposures'],{})
+        self.assertAlmostEqual(result['maximum_group_gross_exposure'],.2)
+        self.assertAlmostEqual(result['maximum_absolute_group_net_exposure'],.2)
+        del groups[('2024-01-03','A')]
+        with self.assertRaisesRegex(ValueError,'missing group for A'):
+            portfolio_exposure(self.portfolio,self.pairs,self.selection,groups=groups)
+
+    def test_group_metadata_cli_and_validation(self):
+        group_path=os.path.join(self.tmp.name,'groups.csv'); selection_path=os.path.join(self.tmp.name,'selection.json')
+        output=os.path.join(self.tmp.name,'group-exposure.json')
+        with open(group_path,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(['date','symbol','group'])
+            w.writerows([day,symbol,'banks' if symbol in ('A','C') else 'other']
+                        for day in ('2024-01-02','2024-01-03') for symbol in ('A','B','C','D'))
+        with open(selection_path,'w') as f: json.dump(self.selection,f)
+        cmd=[sys.executable,'-m','statarb.portfolio_exposure','--portfolio',self.portfolio,'--pair-daily',self.pairs,
+             '--selection-report',selection_path,'--group-metadata',group_path,'--output',output]
+        proc=subprocess.run(cmd,capture_output=True,text=True)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        with open(output) as f: report=json.load(f)
+        self.assertEqual(len(report['group_metadata_sha256']),64)
+        self.assertAlmostEqual(report['maximum_group_gross_exposure'],.2)
+        self.assertNotEqual(subprocess.run(cmd[:-1]+[group_path],capture_output=True).returncode,0)
+        with open(group_path,'a') as f: f.write('2024-01-02,A,banks\n')
+        with self.assertRaisesRegex(ValueError,'duplicate group metadata'): read_groups(group_path)
 
     def test_reconciles_additive_flows_and_supports_legacy_files(self):
         # Existing minimal files remain valid and report that no flows were checked.
