@@ -8,6 +8,7 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from .bootstrap import file_hash
+from .portfolio import SUM_FIELDS
 
 
 def _number(row,field,positive=False):
@@ -28,6 +29,14 @@ def _date(value):
 def _close(a,b):
     return math.isclose(a,b,rel_tol=1e-9,abs_tol=1e-6)
 
+
+
+def _flows(row, fields):
+    values={field:_number(row,field) for field in fields}
+    for field,value in values.items():
+        if field!='dividend' and value<0:
+            raise ValueError(f'invalid negative {field} on {row.get("date")}')
+    return values
 
 def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=1.0):
     """Reconcile a portfolio CSV, its sleeve rows and the original fold report."""
@@ -50,10 +59,12 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
         folds[ident]={'start':start,'end':end,'ids':set(ids),'pairs':{i:(x,y) for i,x,y in pairs},'reserve_cash':reserve}
     if not folds: raise ValueError('selection report has no folds')
     portfolios=[]; seen_dates=set(); seen_folds=defaultdict(list)
+    flow_fields=[field for field in SUM_FIELDS if field not in ('equity','cash')]
     with open(portfolio_path,newline='',encoding='utf-8-sig') as f:
         reader=csv.DictReader(f); columns=reader.fieldnames or []
         if not {'date','fold','equity','cash','open_pairs'}.issubset(columns) or len(columns)!=len(set(columns)):
             raise ValueError('portfolio CSV requires unique date,fold,equity,cash,open_pairs columns')
+        portfolio_flows={field for field in flow_fields if field in columns}
         for row in reader:
             if None in row: raise ValueError('extra portfolio CSV fields')
             day=_date(row['date']); fold=row['fold']
@@ -66,7 +77,8 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
             expected_reserve=folds[fold]['reserve_cash']
             if (reserve is None)!=(expected_reserve is None) or (reserve is not None and (reserve<0 or not _close(reserve,expected_reserve))):
                 raise ValueError(f'reserve cash does not match selection report on {day}')
-            portfolios.append({'date':day,'fold':fold,'equity':equity,'cash':cash,'reserve_cash':reserve,'open_pairs':int(open_pairs)})
+            portfolios.append({'date':day,'fold':fold,'equity':equity,'cash':cash,'reserve_cash':reserve,'open_pairs':int(open_pairs),
+                               'flows':_flows(row,portfolio_flows)})
             seen_dates.add(day); seen_folds[fold].append(day)
     if not portfolios: raise ValueError('portfolio CSV is empty')
     if set(seen_folds)!=set(folds) or any((days[0],days[-1])!=(folds[key]['start'],folds[key]['end']) for key,days in seen_folds.items()):
@@ -77,6 +89,9 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
         required={'date','fold','pair_id','x','y','qx','qy','x_price','y_price','cash','equity','state'}
         if not required.issubset(columns) or len(columns)!=len(set(columns)):
             raise ValueError('pair daily CSV is missing required unique columns')
+        pair_flows={field for field in flow_fields if field in columns}
+        if pair_flows!=portfolio_flows:
+            raise ValueError('portfolio and sleeve flow columns must match')
         for row in reader:
             if None in row: raise ValueError('extra pair daily CSV fields')
             day=_date(row['date']); fold=row['fold']; ident=row['pair_id']; x=row['x']; y=row['y']
@@ -94,7 +109,8 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
             nx=qx*xp; ny=qy*yp
             if not all(math.isfinite(v) for v in (nx,ny)) or not _close(equity,cash+nx+ny):
                 raise ValueError(f'sleeve equity does not reconcile on {day}')
-            by_date[day][ident]={'fold':fold,'x':x,'y':y,'nx':nx,'ny':ny,'cash':cash,'equity':equity,'state':state}
+            by_date[day][ident]={'fold':fold,'x':x,'y':y,'nx':nx,'ny':ny,'cash':cash,'equity':equity,'state':state,
+                                 'flows':_flows(row,pair_flows)}
     daily=[]
     for portfolio in portfolios:
         day=portfolio['date']; fold=portfolio['fold']; parts=by_date[day]
@@ -106,6 +122,11 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
                 raise ValueError(f'portfolio and sleeve values do not reconcile on {day}')
         elif not _close(portfolio['equity'],portfolio['cash']) or (portfolio['reserve_cash'] is not None and not _close(portfolio['cash'],reserve)):
             raise ValueError(f'cash-only portfolio does not reconcile on {day}')
+        for field in portfolio_flows:
+            try: total=math.fsum(part['flows'][field] for part in parts.values())
+            except OverflowError: raise ValueError(f'portfolio {field} overflow on {day}') from None
+            if not _close(total,portfolio['flows'][field]):
+                raise ValueError(f'portfolio and sleeve {field} do not reconcile on {day}')
         if sum(part['state']!=0 for part in parts.values())!=portfolio['open_pairs']:
             raise ValueError(f'open pair count does not reconcile on {day}')
         notionals={}; used=set()
@@ -124,6 +145,7 @@ def portfolio_exposure(portfolio_path, pair_path, selection_report, gross_limit=
                       'gross_exposure':gross,'net_exposure':net,'largest_symbol_exposure':largest,
                       'gross_limit_exceeded':gross>gross_limit,'symbol_notionals':notionals})
     return {'start':daily[0]['date'],'end':daily[-1]['date'],'bars':len(daily),'gross_limit':gross_limit,
+            'reconciled_flow_fields':[field for field in flow_fields if field in portfolio_flows],
             'maximum_gross_exposure':max(row['gross_exposure'] for row in daily),
             'maximum_absolute_net_exposure':max(abs(row['net_exposure']) for row in daily),
             'maximum_symbol_exposure':max(row['largest_symbol_exposure'] for row in daily),

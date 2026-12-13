@@ -63,6 +63,38 @@ class PortfolioExposureTests(unittest.TestCase):
         self.assertEqual(result['maximum_gross_exposure'],0)
         self.assertEqual(result['daily'][0]['symbol_notionals'],{})
 
+    def test_reconciles_additive_flows_and_supports_legacy_files(self):
+        # Existing minimal files remain valid and report that no flows were checked.
+        self.assertEqual(portfolio_exposure(self.portfolio,self.pairs,self.selection)['reconciled_flow_fields'],[])
+        portfolio_fields=['date','fold','equity','cash','open_pairs','dividend','dividend_withholding','fees']
+        pair_fields=['date','fold','pair_id','x','y','qx','qy','x_price','y_price','cash','equity','state',
+                     'dividend','dividend_withholding','fees']
+        port=[row+[0,0,0] for row in self.port_rows]
+        pairs=[row+[0,0,0] for row in self.pair_rows]
+        pairs[0][-3:]=[5,2,3]; pairs[2][-3:]=[-4,1,2]; port[0][-3:]=[1,3,5]
+        def write():
+            with open(self.portfolio,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(portfolio_fields); w.writerows(port)
+            with open(self.pairs,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(pair_fields); w.writerows(pairs)
+        write()
+        checked=portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        self.assertEqual(checked['reconciled_flow_fields'],['fees','dividend','dividend_withholding'])
+        port[0][-2]=4; write()
+        with self.assertRaisesRegex(ValueError,'dividend_withholding do not reconcile'):
+            portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        port[0][-2]=3; pairs[2][-3]=float('nan'); write()
+        with self.assertRaisesRegex(ValueError,'invalid dividend'):
+            portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        pairs[2][-3]=-4; port[0][-1]=-1; write()
+        with self.assertRaisesRegex(ValueError,'invalid negative fees'):
+            portfolio_exposure(self.portfolio,self.pairs,self.selection)
+        port[0][-1]=5; write()
+        with open(self.pairs,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(pair_fields[:-1]); w.writerows(row[:-1] for row in pairs)
+        with self.assertRaisesRegex(ValueError,'flow columns must match'):
+            portfolio_exposure(self.portfolio,self.pairs,self.selection)
+
     def test_actual_portfolio_cli_roundtrip_and_output_guard(self):
         a,b=synthetic(105,42),synthetic(105,8)
         source=os.path.join(self.tmp.name,'prices.csv'); report=os.path.join(self.tmp.name,'selection.json'); out=os.path.join(self.tmp.name,'exposure.json')

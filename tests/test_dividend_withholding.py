@@ -12,6 +12,7 @@ from statarb.benchmark import buy_and_hold
 from statarb.data import synthetic
 from statarb.metadata import SymbolDay
 from statarb.portfolio import walk_forward_portfolio
+from statarb.portfolio_exposure import portfolio_exposure
 from statarb.trades import trade_ledger, summarize
 
 
@@ -67,6 +68,13 @@ class DividendWithholdingTests(unittest.TestCase):
         ledger=[t for p in folds[0]['selected_pairs'] for t in trade_ledger([r for r in details if r['pair_id']==p['pair_id']])]
         self.assertAlmostEqual(sum(t['net_pnl'] for t in ledger),rows[-1]['equity']-10000)
         self.assertAlmostEqual(sum(t['dividend_withholding'] for t in ledger),sum(r['dividend_withholding'] for r in rows))
+        with tempfile.TemporaryDirectory() as directory:
+            portfolio_path=os.path.join(directory,'portfolio.csv'); pair_path=os.path.join(directory,'pairs.csv')
+            for path,records in ((portfolio_path,rows),(pair_path,details)):
+                with open(path,'w',newline='') as f:
+                    writer=csv.DictWriter(f,fieldnames=records[0]); writer.writeheader(); writer.writerows(records)
+            report=portfolio_exposure(portfolio_path,pair_path,{'folds':folds})
+            self.assertIn('dividend_withholding',report['reconciled_flow_fields'])
 
     def test_cli_records_configuration(self):
         with tempfile.TemporaryDirectory() as d:
