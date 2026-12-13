@@ -125,7 +125,7 @@ def select_disjoint_pairs(candidates, max_pairs, method='greedy'):
 def walk_forward_portfolio(names, observations, formation, test_size, config, costs, *, max_pairs=2,
                            max_q=.05, metadata=None, allow_missing=False, symbol_fees=None,
                            open_observations=None, fdr_method='bh', screen_method='cointegration',
-                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, max_sleeve_fraction=None, pair_selection='greedy', max_half_life=None, _screen_cache=None):
+                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, max_sleeve_fraction=None, pair_selection='greedy', max_half_life=None, min_half_life=None, _screen_cache=None):
     """Select disjoint pairs and allocate independent sleeves per fold.
 
     Returns portfolio daily rows, pair daily rows, fold reports and tail count.
@@ -144,13 +144,13 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
         raise ValueError('volatility_floor must be finite and positive')
     opens=_validate_universe_inputs(names,observations,formation,test_size,config,costs,max_q,
                                     metadata,allow_missing,symbol_fees,open_observations,
-                                    fdr_method,screen_method,max_distance,same_group,min_avg_turnover,max_half_life)
+                                    fdr_method,screen_method,max_distance,same_group,min_avg_turnover,max_half_life,min_half_life)
     daily=[]; pair_daily=[]; folds=[]; cash=config.initial_cash; start=formation
     while len(observations)-start>=3:
         end=min(start+test_size,len(observations))
         train=observations[start-formation:start]; test=observations[start:end]
         included,excluded,candidates,eligible,turnovers=_screen_formation(names,train,metadata,screen_method,
-                                                                fdr_method,max_q,max_distance,_screen_cache=_screen_cache,same_group=same_group,min_avg_turnover=min_avg_turnover,max_half_life=max_half_life)
+                                                                fdr_method,max_q,max_distance,_screen_cache=_screen_cache,same_group=same_group,min_avg_turnover=min_avg_turnover,max_half_life=max_half_life,min_half_life=min_half_life)
         selected=select_disjoint_pairs(eligible,max_pairs,pair_selection)
         fold_id=len(folds)+1
         sleeves=[]; pair_reports=[]
@@ -228,6 +228,7 @@ def main():
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
     p.add_argument('--max-distance',type=float,default=.01)
     p.add_argument('--max-half-life',type=float,help='maximum formation residual AR(1) half-life in bars')
+    p.add_argument('--min-half-life',type=float,help='minimum formation residual AR(1) half-life in bars')
     p.add_argument('--strategy',choices=['spread','ratio'],default='spread')
     p.add_argument('--signal-mode',choices=['reversion','momentum'],default='reversion')
     p.add_argument('--signal-scale',choices=['standard','mad'],default='standard'); p.add_argument('--signal-lag',type=int,default=1)
@@ -273,14 +274,14 @@ def main():
                          symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
                          screen_method=args.screen_method,max_distance=args.max_distance,
                          allocation_method=args.allocation,volatility_floor=args.volatility_floor,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,
-                         max_sleeve_fraction=args.max_sleeve_fraction,pair_selection=args.pair_selection,max_half_life=args.max_half_life)
+                         max_sleeve_fraction=args.max_sleeve_fraction,pair_selection=args.pair_selection,max_half_life=args.max_half_life,min_half_life=args.min_half_life)
         report={'input_sha256':file_hash(args.csv),'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
                 'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation_bars':args.formation,'test_size':args.test_size,'max_pairs':args.max_pairs,
-                'pair_selection':args.pair_selection,'max_half_life':args.max_half_life,'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,
+                'pair_selection':args.pair_selection,'max_half_life':args.max_half_life,'min_half_life':args.min_half_life,'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,

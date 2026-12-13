@@ -61,6 +61,39 @@ class ScreenHalfLifeTests(unittest.TestCase):
             walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,
                                   screen_method='distance',max_half_life=float('nan'))
 
+    def test_lower_bound_and_inclusive_limits_across_runners(self):
+        options=dict(screen_method='distance',max_distance=1,min_half_life=5,max_half_life=12)
+        with patch('statarb.universe.distance_screen',return_value=self.candidates):
+            _,uf,_=walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,**options)
+            _,_,pf,_=walk_forward_portfolio(self.names,self.data,80,25,self.cfg,self.costs,**options)
+            _,nf,_=nested_universe(self.names,self.data,80,20,25,self.cfg,self.costs,self.specs,
+                                    objective='total_return',min_trades=0,**options)
+            _,_,npf,_=nested_portfolio(self.names,self.data,80,20,25,self.cfg,self.costs,self.specs,
+                                       objective='total_return',min_trades=0,**options)
+            grid=universe_sensitivity(self.names,self.data,80,25,self.cfg,self.costs,[1],[1],[1],**options)
+            at_boundary=dict(options,min_half_life=3,max_half_life=3)
+            _,boundary,_=walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,**at_boundary)
+            _,empty,_=walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,
+                                             **dict(options,min_half_life=13,max_half_life=None))
+        for pair in (uf[0]['selected'],pf[0]['selected_pairs'][0]['selected'],nf[0]['outer_screen']['selected'],
+                     npf[0]['selected_pairs'][0]['selected'],grid['scenarios'][0]['folds'][0]['selected']):
+            self.assertEqual((pair['x'],pair['y']),('X','Y'))
+        self.assertEqual(boundary[0]['selected']['half_life_bars'],3)
+        self.assertIsNone(empty[0]['selected'])
+        self.assertEqual(grid['min_half_life'],5)
+        missing=[dict(self.candidates[0],half_life_bars=None),self.candidates[1]]
+        with patch('statarb.universe.distance_screen',return_value=missing):
+            _,filtered,_=walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,
+                                                screen_method='distance',max_distance=1,min_half_life=1)
+        self.assertEqual(filtered[0]['selected']['x'],'Z')
+        for invalid in (0,-1,float('inf'),True):
+            with self.assertRaises(ValueError):
+                walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,
+                                      screen_method='distance',min_half_life=invalid)
+        with self.assertRaisesRegex(ValueError,'must not exceed'):
+            walk_forward_universe(self.names,self.data,80,25,self.cfg,self.costs,
+                                  screen_method='distance',min_half_life=6,max_half_life=5)
+
     def test_filter_is_formation_only_and_cache_is_threshold_independent(self):
         changed=[(day,list(values)) for day,values in self.data]
         changed[80][1][1]*=1.01
@@ -85,12 +118,13 @@ class ScreenHalfLifeTests(unittest.TestCase):
             with open(source,'w',newline='') as f:
                 w=csv.writer(f); w.writerow(['date',*self.names]); w.writerows([day,*v] for day,v in self.data)
             cmd=[sys.executable,'-m','statarb.universe','--csv',source,'--screen-method','distance',
-                 '--max-distance','1','--max-half-life','100','--formation','80','--test-size','25',
+                 '--max-distance','1','--max-half-life','100','--min-half-life','.000001','--formation','80','--test-size','25',
                  '--lookback','10','--output',daily,'--report',report]
             result=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
             with open(report) as f: info=json.load(f)
             self.assertEqual(info['max_half_life'],100)
+            self.assertEqual(info['min_half_life'],.000001)
             self.assertIn('persistence_status',info['folds'][0]['candidates'][0])
             self.assertTrue(all(f['selected'] is None or f['selected']['half_life_bars']<=100 for f in info['folds']))
 
