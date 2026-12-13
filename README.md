@@ -279,6 +279,20 @@ python3 -m statarb.bootstrap --csv results.csv --initial-equity 1000000 \
 
 The benchmark buys x and y at the first close using the stated fractions of initial capital, with proportional entry fees reserved inside each allocation. It holds fractional shares, applies supplied subsequent splits and cash dividends, and retains dividends as cash without reinvestment. It does not receive the first bar's dividend. By default it marks holdings at the final close without selling; add `--liquidate` to sell at that close and charge the applicable exit fees. Common or leg-specific fee schedules and commission/slippage assumptions can be supplied as in the pair command. Its output works with the bootstrap and exposure reports; the bootstrap requires exactly matching dates. Match the date range, initial equity, data and assumptions deliberately. This long-only benchmark has different market exposure from a long-short strategy; it is a reference, not a market-neutral control or a risk-matched comparison. First-close benchmark entries can also differ in timing from strategy open fills. Supplied execution-availability flags must allow each required entry and, when liquidation is requested, final sale; otherwise the run stops. The benchmark does not model volume-dependent impact. No interest, withholding, rights or other complex actions are modeled.
 
+## Relative performance
+
+To compare the aligned equity curves directly, run:
+
+```bash
+python3 -m statarb.relative_performance --csv results.csv --initial-equity 1000000 \
+  --benchmark /tmp/benchmark.csv --benchmark-initial-equity 1000000 \
+  --output /tmp/relative.json --daily /tmp/relative-daily.csv
+```
+
+The report uses each period's strategy return minus benchmark return for arithmetic active return, sample tracking error and information ratio. It also compounds the ratio of the two gross returns into relative wealth, starting at 1, and reports its maximum drawdown from an earlier relative peak. The first return includes each curve's change from its stated initial equity. Both curves must have exactly matching dates; no prices or dates are filled. Zero active-return volatility gives an undefined information ratio.
+
+These statistics are descriptive: annualization assumes equally spaced bars and does not correct for serial correlation, strategy selection or an inappropriate benchmark. A long-only benchmark can carry substantial market exposure that a long-short pair does not. Compare compatible currencies, timestamps, costs and liquidation assumptions, and use independent data for final evaluation.
+
 ## Rolling market exposure
 
 To inspect a strategy's historical sensitivity to a market benchmark, provide a second `date,equity` CSV with exactly matching dates:
