@@ -310,6 +310,19 @@ python3 -m statarb.bootstrap --csv results.csv --initial-equity 1000000 \
 
 The benchmark buys x and y at the first close using the stated fractions of initial capital, with proportional entry fees reserved inside each allocation. It holds fractional shares, applies supplied subsequent splits and cash dividends, and retains dividends as cash without reinvestment. It does not receive the first bar's dividend. By default it marks holdings at the final close without selling; add `--liquidate` to sell at that close and charge the applicable exit fees. Common or leg-specific fee schedules and commission/slippage assumptions can be supplied as in the pair command. Its output works with the bootstrap and exposure reports; the bootstrap requires exactly matching dates. Match the date range, initial equity, data and assumptions deliberately. This long-only benchmark has different market exposure from a long-short strategy; it is a reference, not a market-neutral control or a risk-matched comparison. First-close benchmark entries can also differ in timing from strategy open fills. Supplied execution-availability flags must allow each required entry and, when liquidation is requested, final sale; otherwise the run stops. The benchmark does not model volume-dependent impact. No interest, payment-date timing, rights or other complex actions are modeled.
 
+For a multi-pair portfolio, a fixed, predeclared equal-capital universe basket is also available:
+
+```bash
+python3 -m statarb.universe_benchmark --csv /tmp/universe.csv --start-date 2024-01-02 \
+  --end-date 2024-12-31 --symbols 0005.HK 0011.HK --metadata /tmp/metadata.csv \
+  --liquidate --output /tmp/universe-benchmark.csv --holdings /tmp/basket-holdings.csv \
+  --report /tmp/basket-report.json
+```
+
+The basket buys the selected symbols at the first close with equal portions of initial equity including entry fees, holds fractional shares without rebalancing, applies supplied splits and net cash dividends, and retains dividends as cash. `--liquidate` optionally sells at the final close and charges exit fees. Without `--symbols` it uses every input symbol; predeclare the basket rather than choosing it after seeing results. Common or symbol-specific fee schedules and a default dividend-withholding fraction are supported; dated metadata can override withholding and mark execution unavailable. Selected symbols require valid prices on every benchmark date; missing prices and unavailable required fills stop the run. Metadata, when supplied, must cover the complete input price grid through the cutoff, including dates before the benchmark start.
+
+This static long-only basket is not a risk-matched or market-neutral benchmark, and the tool does not infer index membership, delistings, transaction impact or data adjustments. Use comparable currency, timing, costs and corporate-action conventions when comparing it with the strategy.
+
 ## Relative performance
 
 To compare the aligned equity curves directly, run:

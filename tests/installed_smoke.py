@@ -35,7 +35,7 @@ def main():
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
                  'statarb.portfolio','statarb.portfolio_exposure','statarb.portfolio_liquidity',
                  'statarb.relative_performance','statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.stationarity','statarb.trades',
-                 'statarb.universe','statarb.universe_sensitivity']
+                 'statarb.universe','statarb.universe_benchmark','statarb.universe_sensitivity']
         for module in modules: run(module,'--help')
         generator='''import csv, sys
 from datetime import date, timedelta
@@ -96,8 +96,10 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
             '--output',path('orders.csv'))
         run('statarb.hk_fee_estimate','--csv',path('orders.csv'),'--output',path('fees.json'))
         run('statarb.drawdowns','--csv',path('daily.csv'),'--initial-equity','1000000','--output',path('drawdowns.json'))
+        run('statarb.universe_benchmark','--csv',path('wide.csv'),'--start-date',price_rows[80]['date'],
+            '--liquidate','--output',path('benchmark.csv'))
         run('statarb.relative_performance','--csv',path('daily.csv'),'--initial-equity','1000000',
-            '--benchmark',path('daily.csv'),'--benchmark-initial-equity','1000000','--output',path('relative.json'))
+            '--benchmark',path('benchmark.csv'),'--benchmark-initial-equity','1000000','--output',path('relative.json'))
         with open(path('portfolio.json'),encoding='utf-8') as f: report=json.load(f)
         with open(path('fees.json'),encoding='utf-8') as f: fees=json.load(f)
         if len(report['folds'])!=2 or fees['transactions']<=0:
