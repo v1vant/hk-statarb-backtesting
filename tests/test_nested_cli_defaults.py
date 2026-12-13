@@ -20,7 +20,7 @@ class NestedDefaultsTests(unittest.TestCase):
         specs=[{'id':'default','strategy':'ratio','signal_mode':'reversion','lookback':10,'entry':1.2,'exit':.3},
                {'id':'override','strategy':'ratio','signal_mode':'reversion','lookback':10,'entry':1.2,'exit':.3,
                 'take_profit':None,'signal_scale':'standard','signal_lag':1,'max_trade_loss':.2}]
-        base=Config(signal_scale='mad',signal_lag=2,max_entry_imbalance=.9,max_trade_loss=.5,take_profit=.00001)
+        base=Config(signal_scale='mad',signal_lag=2,max_entry_imbalance=.9,max_trade_loss=.5,take_profit=.00001,dividend_withholding=.2)
         costs=Costs(3,10.85,5,300)
         options=dict(objective='total_return',min_trades=0)
         _,fixed,_=nested_walk_forward(bars,80,20,25,base,costs,specs,**options)
@@ -45,7 +45,7 @@ class NestedDefaultsTests(unittest.TestCase):
                 cmd=[sys.executable,'-m',module,'--csv',source,'--candidates',candidate,
                      '--formation','80','--validation','20','--test-size','25','--objective','total_return',
                      '--min-trades','0','--signal-scale','mad','--signal-lag','2','--max-entry-imbalance','.9',
-                     '--max-trade-loss','.5','--take-profit','.00001','--output',output,'--report',report]
+                     '--max-trade-loss','.5','--take-profit','.00001','--dividend-withholding','.2','--output',output,'--report',report]
                 if module!='statarb.nested': cmd+=['--screen-method','distance','--max-distance','1']
                 if module=='statarb.nested_portfolio': cmd+=['--max-pairs','1','--pair-daily',path('sleeves.csv')]
                 proc=subprocess.run(cmd,capture_output=True,text=True)

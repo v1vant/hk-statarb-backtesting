@@ -133,6 +133,7 @@ def main():
     p.add_argument('--take-profit',type=float,help='default prior-close profit target; candidates may override')
     p.add_argument('--commission-bps',type=float,default=3.); p.add_argument('--tax-bps',type=float,default=10.85)
     p.add_argument('--slippage-bps',type=float,default=5.); p.add_argument('--impact-bps',type=float,default=0.)
+    p.add_argument('--dividend-withholding',type=float,default=0.,help='fraction withheld from long dividend credits')
     p.add_argument('--borrow-bps',type=float,default=300.); p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars')
     p.add_argument('--fee-schedule'); p.add_argument('--symbol-fees')
     p.add_argument('--output',required=True); p.add_argument('--pair-daily',required=True); p.add_argument('--report',required=True); p.add_argument('--trades')
@@ -153,7 +154,7 @@ def main():
         base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,lot_x=args.lot_x,lot_y=args.lot_y,
                     max_volume_fraction=args.max_volume_fraction,borrow_day_count=args.borrow_day_count,
                     signal_scale=args.signal_scale,signal_lag=args.signal_lag,max_entry_imbalance=args.max_entry_imbalance,
-                    max_trade_loss=args.max_trade_loss,take_profit=args.take_profit)
+                    max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,dividend_withholding=args.dividend_withholding)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,impact_bps_at_full_volume=args.impact_bps)

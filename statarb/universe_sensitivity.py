@@ -127,6 +127,7 @@ def main():
     p.add_argument('--max-volume-fraction',type=float); p.add_argument('--max-entry-imbalance',type=float)
     p.add_argument('--commission-bps',type=float,default=3.); p.add_argument('--tax-bps',type=float,default=10.85)
     p.add_argument('--slippage-bps',type=float,default=5.); p.add_argument('--impact-bps',type=float,default=0.)
+    p.add_argument('--dividend-withholding',type=float,default=0.,help='fraction withheld from long dividend credits')
     p.add_argument('--borrow-bps',type=float,default=300.); p.add_argument('--borrow-day-count',choices=['bars','calendar'],default='bars')
     p.add_argument('--fee-schedule'); p.add_argument('--symbol-fees')
     p.add_argument('--capital-scales',type=float,nargs='+',default=[1.])
@@ -149,7 +150,7 @@ def main():
                       gross=args.gross,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,
                       max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,
-                      borrow_day_count=args.borrow_day_count)
+                      borrow_day_count=args.borrow_day_count,dividend_withholding=args.dividend_withholding)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,schedule,impact_bps_at_full_volume=args.impact_bps)

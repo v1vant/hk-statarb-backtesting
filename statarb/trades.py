@@ -10,7 +10,7 @@ from pathlib import Path
 FIELDS=('entry_date','end_date','status','direction','fold','x','y',
         'entry_x_price','entry_y_price','end_x_price','end_y_price',
         'entry_qx','entry_qy','holding_bars','entry_equity','end_equity',
-        'turnover','fees','tax','execution_cost','impact_cost','borrow','dividends','price_pnl','net_pnl','return_on_equity','exit_reason')
+        'turnover','fees','tax','execution_cost','impact_cost','borrow','dividends','dividend_withholding','price_pnl','net_pnl','return_on_equity','exit_reason')
 REQUIRED={'date','x_price','y_price','x_fill','y_fill','equity_before_trade','equity','qx','qy','state','turnover','fees','borrow','dividend','exit_reason'}
 
 
@@ -48,7 +48,7 @@ def trade_ledger(rows):
         if state not in (-1,0,1): raise ValueError(f'invalid state on {day}')
         equity=_number(row,'equity')
         turnover=_number(row,'turnover'); fees=_number(row,'fees'); borrow=_number(row,'borrow'); dividend=_number(row,'dividend')
-        components={name:_number(row,name,allow_blank=True) for name in ('tax','execution_cost','impact_cost')}
+        components={name:_number(row,name,allow_blank=True) for name in ('tax','execution_cost','impact_cost','dividend_withholding')}
         if any(value is not None and value<0 for value in components.values()):
             raise ValueError(f'invalid cost component on {day}')
         if equity <= 0 or min(turnover,fees,borrow) < 0:
@@ -72,7 +72,7 @@ def trade_ledger(rows):
             current={'entry_date':day,'entry_index':index,'direction':int(state),'fold':fold,'x':x,'y':y,
                      'entry_x_price':xp,'entry_y_price':yp,'entry_qx':qx,'entry_qy':qy,
                      'entry_equity':entry_equity,'turnover':0.0,'fees':0.0,'tax':0.0,'execution_cost':0.0,
-                     'impact_cost':0.0,'borrow':0.0,'dividends':0.0}
+                     'impact_cost':0.0,'borrow':0.0,'dividends':0.0,'dividend_withholding':0.0}
         if current is not None:
             current['turnover']+=turnover
             current['fees']+=fees
@@ -94,7 +94,7 @@ def trade_ledger(rows):
                     'holding_bars':index-current['entry_index'],'entry_equity':current['entry_equity'],
                     'end_equity':equity,'turnover':current['turnover'],'fees':current['fees'],
                     'tax':current['tax'],'execution_cost':current['execution_cost'],'impact_cost':current['impact_cost'],
-                    'borrow':current['borrow'],'dividends':current['dividends'],
+                    'borrow':current['borrow'],'dividends':current['dividends'],'dividend_withholding':current['dividend_withholding'],
                     'price_pnl':net+current['fees']+current['borrow']-current['dividends'],
                     'net_pnl':net,'return_on_equity':net/current['entry_equity'],
                     'exit_reason':row.get('exit_reason','') if state==0 else ''})
@@ -115,7 +115,7 @@ def summarize(ledger):
             'average_closed_pnl':sum(pnl)/len(pnl) if pnl else None,
             'profit_factor':gains/losses if losses else None,
             'closed_tax':total_component('tax'),'closed_execution_cost':total_component('execution_cost'),
-            'closed_impact_cost':total_component('impact_cost'),
+            'closed_impact_cost':total_component('impact_cost'),'closed_dividend_withholding':total_component('dividend_withholding'),
             'closed_net_pnl':sum(pnl),'open_marked_pnl':sum(t['net_pnl'] for t in ledger if t['status']=='open')}
 
 

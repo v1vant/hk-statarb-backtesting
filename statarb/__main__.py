@@ -41,6 +41,7 @@ def main():
     p.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
     p.add_argument('--lot-x',type=int,help='board lot for x; omit for fractional shares')
     p.add_argument('--lot-y',type=int,help='board lot for y; omit for fractional shares')
+    p.add_argument('--dividend-withholding',type=float,default=0.,help='fraction withheld from long dividend credits')
     p.add_argument('--borrow-bps',type=float,default=300)
     p.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     p.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
@@ -58,7 +59,7 @@ def main():
     if a.max_volume_fraction is not None or a.impact_bps: require_volume(bars)
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
-    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_trade_loss=a.max_trade_loss,take_profit=a.take_profit,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,signal_scale=a.signal_scale,signal_lag=a.signal_lag,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction,max_entry_imbalance=a.max_entry_imbalance)
+    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_trade_loss=a.max_trade_loss,take_profit=a.take_profit,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,signal_scale=a.signal_scale,signal_lag=a.signal_lag,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction,max_entry_imbalance=a.max_entry_imbalance,dividend_withholding=a.dividend_withholding)
     alpha,beta=fit_ols(train) if a.strategy == "spread" else (0.0,1.0)
     schedule=read_schedule(a.fee_schedule) if a.fee_schedule else None
     x_schedule=read_schedule(a.fee_schedule_x) if a.fee_schedule_x else None

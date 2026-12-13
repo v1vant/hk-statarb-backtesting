@@ -118,6 +118,7 @@ class Config:
     max_entry_imbalance: float | None = None
     max_trade_loss: float | None = None
     take_profit: float | None = None
+    dividend_withholding: float = 0.0
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -130,6 +131,8 @@ class Config:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if isinstance(self.dividend_withholding,bool) or not isinstance(self.dividend_withholding,(int,float)) or not isfinite(self.dividend_withholding) or not 0<=self.dividend_withholding<=1:
+            raise ValueError('dividend_withholding must be finite and in [0, 1]')
         if self.take_profit is not None and (isinstance(self.take_profit,bool) or not isinstance(self.take_profit,(int,float)) or not isfinite(self.take_profit) or self.take_profit<=0):
             raise ValueError('take_profit must be finite and positive')
         if self.max_trade_loss is not None and (isinstance(self.max_trade_loss,bool) or not isinstance(self.max_trade_loss,(int,float)) or not isfinite(self.max_trade_loss) or not 0 < self.max_trade_loss < 1):
@@ -187,7 +190,7 @@ def flat_rows(dates, cash):
              'equity':cash, 'cash':cash, 'qx':0.0, 'qy':0.0, 'state':0, 'z':None, 'signal_date':'', 'prior_trade_return':None,
              'turnover':0.0, 'buy_notional':0.0, 'sell_notional':0.0, 'fees':0.0,
              'tax':0.0, 'tax_x':0.0, 'tax_y':0.0, 'execution_cost':0.0, 'impact_cost':0.0,
-             'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0,
+             'borrow':0.0, 'borrow_x':0.0, 'borrow_y':0.0, 'dividend':0.0, 'dividend_withholding':0.0,
              'x_split':1.0, 'y_split':1.0, 'reject_reason':'', 'exit_reason':''} for day in dates]
 
 
@@ -249,7 +252,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         qy *= b.y_split
         factor_x *= b.x_split
         factor_y *= b.y_split
-        dividend = qx*b.x_dividend + qy*b.y_dividend
+        gross_x,gross_y=qx*b.x_dividend,qy*b.y_dividend
+        withholding=(max(gross_x,0.0)+max(gross_y,0.0))*config.dividend_withholding
+        dividend=gross_x+gross_y-withholding
         cash += dividend
         fill_x,fill_y=(b.x_open,b.y_open) if config.fill_at == 'open' else (b.x,b.y)
         equity = cash+qx*fill_x+qy*fill_y
@@ -413,7 +418,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         equity=cash+qx*b.x+qy*b.y
         if not isfinite(equity): raise ValueError(f'non-finite equity on {b.date} after fill or mark')
         if equity <= 0: raise InsolvencyError(b.date, 'after_fill_or_mark', equity)
-        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'entry_imbalance':entry_imbalance,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'prior_trade_return':prior_trade_return,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'impact_cost':impact_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
+        rows.append({'date':b.date,'x_price':b.x,'y_price':b.y,'x_fill':fill_x,'y_fill':fill_y,'equity_before_trade':equity_before_trade,'sizing_date':sizing_date,'sizing_x':sizing_x,'sizing_y':sizing_y,'entry_imbalance':entry_imbalance,'equity':equity,'cash':cash,'qx':qx,'qy':qy,'state':state,'z':z,'signal_date':signal_date,'prior_trade_return':prior_trade_return,'turnover':turnover,'buy_notional':buy_notional,'sell_notional':sell_notional,'fees':fee,'tax':tax,'tax_x':tax_x,'tax_y':tax_y,'execution_cost':execution_cost,'impact_cost':impact_cost,'borrow':borrow,'borrow_x':borrow_x,'borrow_y':borrow_y,'dividend':dividend,'dividend_withholding':withholding,'x_split':b.x_split,'y_split':b.y_split,'reject_reason':reject_reason,'exit_reason':exit_reason})
         spread.append(signal_value(b.x*factor_x,b.y*factor_y))
         previous=b
     return rows
@@ -428,4 +433,4 @@ def metrics(rows, initial_cash=1_000_000.0, periods_per_year=252):
     for value in values[1:]:
         peak=max(peak,value)
         drawdown=min(drawdown,value/peak-1)
-    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'tax':sum(r.get('tax',0.0) for r in rows),'tax_x':sum(r.get('tax_x',0.0) for r in rows),'tax_y':sum(r.get('tax_y',0.0) for r in rows),'execution_cost':sum(r.get('execution_cost',0.0) for r in rows),'impact_cost':sum(r.get('impact_cost',0.0) for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows)}
+    return {'total_return':values[-1]/initial_cash-1,'annualized_volatility':vol,'sharpe':mean(returns)*periods_per_year/vol if vol else None,'max_drawdown':drawdown,'turnover':sum(r['turnover'] for r in rows),'fees':sum(r['fees'] for r in rows),'tax':sum(r.get('tax',0.0) for r in rows),'tax_x':sum(r.get('tax_x',0.0) for r in rows),'tax_y':sum(r.get('tax_y',0.0) for r in rows),'execution_cost':sum(r.get('execution_cost',0.0) for r in rows),'impact_cost':sum(r.get('impact_cost',0.0) for r in rows),'borrow':sum(r['borrow'] for r in rows),'dividends':sum(r.get('dividend',0.0) for r in rows),'dividend_withholding':sum(r.get('dividend_withholding',0.0) for r in rows)}

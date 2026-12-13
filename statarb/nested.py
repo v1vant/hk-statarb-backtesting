@@ -144,6 +144,7 @@ def main():
     p.add_argument('--tax-bps',type=float,default=10.85)
     p.add_argument('--slippage-bps',type=float,default=5.)
     p.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
+    p.add_argument('--dividend-withholding',type=float,default=0.,help='fraction withheld from long dividend credits')
     p.add_argument('--borrow-bps',type=float,default=300.)
     p.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     p.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
@@ -168,7 +169,7 @@ def main():
         if args.end_date and not args.csv:
             bars=[bar for bar in bars if bar.date<=args.end_date]
         if args.max_volume_fraction is not None or args.impact_bps: require_volume(bars)
-        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,signal_scale=args.signal_scale,signal_lag=args.signal_lag,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,lot_x=args.lot_x,lot_y=args.lot_y)
+        base=Config(initial_cash=args.initial_cash,gross=args.gross,fill_at=args.fill_at,signal_scale=args.signal_scale,signal_lag=args.signal_lag,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,lot_x=args.lot_x,lot_y=args.lot_y,dividend_withholding=args.dividend_withholding)
         common=read_schedule(args.fee_schedule) if args.fee_schedule else None
         xs=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         ys=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None

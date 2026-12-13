@@ -84,6 +84,7 @@ def main():
     parser.add_argument('--fee-schedule-y',help='override common schedule for y')
     parser.add_argument('--slippage-bps',type=float,default=5.)
     parser.add_argument('--impact-bps',type=float,default=0.,help='impact bps at order size equal to prior-bar volume')
+    parser.add_argument('--dividend-withholding',type=float,default=0.,help='fraction withheld from long dividend credits')
     parser.add_argument('--borrow-bps',type=float,default=300.)
     parser.add_argument('--max-volume-fraction',type=float,help='maximum entry shares as fraction of prior-bar volume per leg')
     parser.add_argument('--max-entry-imbalance',type=float,help='maximum absolute net/gross notional at entry sizing prices')
@@ -100,7 +101,7 @@ def main():
         config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
                       lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,
-                      max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)
+                      max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,dividend_withholding=args.dividend_withholding)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         x_schedule=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         y_schedule=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None
