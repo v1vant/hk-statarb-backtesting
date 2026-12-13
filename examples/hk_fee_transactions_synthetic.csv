@@ -1,0 +1,4 @@
+date,symbol,side,consideration_hkd,stamp_eligible
+2023-11-16,SYNTHETIC_A,buy,1000,1
+2023-11-17,SYNTHETIC_A,sell,1000,1
+2023-11-17,SYNTHETIC_B,buy,1000,0

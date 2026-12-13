@@ -534,6 +534,15 @@ These sample numbers are hypothetical, not a market fee schedule. Use `--fee-sch
 
 For preselected pairs, `--fee-schedule-x` and `--fee-schedule-y` independently override the common `--fee-schedule` (or flat `--tax-bps`) for their respective legs. Each file uses the same date/buy/sell format and must cover the first test date. The pair command and cost-sensitivity command support these fixed-leg overrides. The universe command instead supports the symbol-keyed schedules described below, because the instruments occupying x and y can change each fold.
 
+For a separate HKD rounding sensitivity check, provide one row per assumed chargeable transaction with an explicit `stamp_eligible` flag:
+
+```bash
+python3 -m statarb.hk_fee_estimate --csv examples/hk_fee_transactions_synthetic.csv \
+  --output /tmp/hk-fee-estimate.json
+```
+
+The estimator separately rounds stamp duty up to a whole HKD and the SFC levy, AFRC levy and exchange trading fee to cents; it assumes half-cent ties round up. It uses the general rates for 1 January 2023 through 13 December 2026, including the [17 November 2023 stamp-duty reduction](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2023/ce_SEHK_CT_158_2023.pdf), and rejects dates outside that reviewed range. The [HKEX transaction schedule](https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction?sc_lang=en) is the source for the component rates and rounding. Inputs are explicit HKD considerations, not share quantities; the user must establish the correct transaction aggregation and stamp eligibility. The estimates exclude broker and clearing charges, account-specific waivers, non-HKD conversion and special arrangements. For non-HKD transactions, the [IRD guidance](https://www.ird.gov.hk/eng/faq/sdu.htm) describes the applicable exchange-rate approach. This standalone report does not change simulated fills, equity or fee schedules; it is not a broker statement or a substitute for rerunning a backtest with suitable costs.
+
 For example, `examples/hk_etf_fees_2023_illustrative.csv` contains 0.85 bps per side from 1 January 2023 for the exchange fee and SFC/AFRC levies, without stamp duty. The [Inland Revenue Department](https://www.ird.gov.hk/eng/faq/ETFs.htm) describes the stamp-duty waiver for qualifying ETFs, while [HKEX](https://www.hkex.com.hk/products/securities/exchange-traded-products/investors?sc_lang=en) notes that other transaction and settlement charges apply. This is an approximation, not a universal fee schedule: confirm eligibility, historical dates, exemptions, clearing, rounding and broker charges for the specific instrument and account. The last rate in either illustrative file continues indefinitely until replaced.
 
 ```bash
