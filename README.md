@@ -112,7 +112,14 @@ python3 -m statarb.merge_csv --symbol 0005.HK /data/0005.csv --symbol 0011.HK /d
 
 The input order determines symbol order. Requesting `--opens` or `--volumes` requires the corresponding lowercase `open` or `volume` column in every source file. Blank cells and absent symbol dates remain blank; zero volume remains zero. With `--expected-sessions`, supply the complete intended period as a sorted `date` CSV, and source rows outside that calendar cause an error. Without it, the union of dates in the files is used, so a day missing from every source cannot be detected. The report records source-file hashes, the declared price basis and missing counts; the declaration does not verify the provider's actual adjustment policy, currency, time zone or rights.
 
-Wide opens can be passed to a universe runner, and wide volumes can be used with liquidity diagnostics. They do not constitute the complete point-in-time metadata required for eligibility, borrow, actions or volume-constrained execution; supply those separately. Use raw prices with matching actions, review exchange sessions and missing values, and do not forward-fill suspensions. HKEX provides [historical data product information](https://www.hkex.com.hk/Global/Exchange/FAQ/Market-Data/Getting-Market-Data/Historical-Data?sc_lang=en); access and usage terms depend on the dataset. No vendor data is bundled or downloaded by this adapter.
+Wide opens can be passed to a universe runner, and wide volumes can be used with liquidity diagnostics. They do not constitute the complete point-in-time metadata required for eligibility, borrow or actions; supply those separately. To add complete wide volumes to an existing metadata file that does not yet contain `volume`, run:
+
+```bash
+python3 -m statarb.attach_volume --prices /tmp/universe.csv --metadata /data/metadata.csv \
+  --volumes /tmp/volumes.csv --output /tmp/metadata-with-volume.csv --report /tmp/volume-join.json
+```
+
+The join requires exactly matching dates and symbols, validates the original metadata grid, and rejects missing volumes rather than filling them. Zero is preserved as a reported zero. Existing metadata fields are retained and an existing `volume` column is not overwritten. The report hashes the inputs and output. The join does not verify the provider, trading-session convention or whether volume is in historical share units; check these before using volume limits or market impact. Use raw prices with matching actions, review exchange sessions and missing values, and do not forward-fill suspensions. HKEX provides [historical data product information](https://www.hkex.com.hk/Global/Exchange/FAQ/Market-Data/Getting-Market-Data/Historical-Data?sc_lang=en); access and usage terms depend on the dataset. No vendor data is bundled or downloaded by this adapter.
 
 ## Strategies and timing
 

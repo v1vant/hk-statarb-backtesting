@@ -29,7 +29,7 @@ def main():
         checkout=Path(__file__).resolve().parents[1]
         if installed_path.is_relative_to(checkout):
             raise RuntimeError('smoke test requires a non-editable installation outside the checkout')
-        modules=['statarb','statarb.audit','statarb.benchmark','statarb.bootstrap',
+        modules=['statarb','statarb.attach_volume','statarb.audit','statarb.benchmark','statarb.bootstrap',
                  'statarb.diagnostics','statarb.drawdowns','statarb.exposure','statarb.hk_fee_estimate',
                  'statarb.ingest','statarb.liquidity','statarb.merge_csv','statarb.manifest','statarb.market_exposure','statarb.nested',
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
@@ -69,6 +69,12 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
         with open(path('merge.json'),encoding='utf-8') as f: merged=json.load(f)
         if merged['dates']!=len(price_rows) or merged['missing']['X']['close']:
             raise RuntimeError('installed merge adapter produced unexpected coverage')
+        with open(path('metadata.csv'),'w',newline='',encoding='utf-8') as f:
+            writer=csv.writer(f); writer.writerow(['date','symbol','eligible','shortable','lot','dividend','split'])
+            for row in price_rows:
+                for symbol in ('X','Y'): writer.writerow([row['date'],symbol,1,1,1,0,1])
+        run('statarb.attach_volume','--prices',path('merged.csv'),'--metadata',path('metadata.csv'),
+            '--volumes',path('merged-volumes.csv'),'--output',path('metadata-with-volume.csv'))
         run('statarb.audit','--csv',path('wide.csv'),'--output',path('audit.json'))
         run('statarb.nested_portfolio','--csv',path('wide.csv'),'--candidates',path('candidates.json'),
             '--formation','80','--validation','20','--test-size','25','--objective','total_return',
