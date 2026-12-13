@@ -9,14 +9,14 @@ from .bootstrap import file_hash
 from .core import Config, Costs, InsolvencyError, flat_rows, metrics
 from .fees import read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
-from .nested import prepare_candidates
+from .nested import candidate_status, prepare_candidates, validate_drawdown_limit
 from .screen import read_universe
 from .trades import trade_ledger
 from .universe import walk_forward_universe
 
 
 def nested_universe(names, observations, formation, validation, test_size, base, costs, specs, *,
-                    objective='sharpe', min_trades=1, max_q=.05, metadata=None,
+                    objective='sharpe', min_trades=1, max_validation_drawdown=None, max_q=.05, metadata=None,
                     allow_missing=False, symbol_fees=None, open_observations=None,
                     fdr_method='bh', screen_method='cointegration', max_distance=.01, same_group=False, min_avg_turnover=0.0):
     """Select strategy on inner validation, then re-screen and trade outer fold.
@@ -28,6 +28,7 @@ def nested_universe(names, observations, formation, validation, test_size, base,
     candidates=prepare_candidates(specs,base)
     if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
     if type(min_trades) is not int or min_trades<0: raise ValueError('min_trades must be a nonnegative integer')
+    validate_drawdown_limit(max_validation_drawdown)
     if any(type(v) is not int for v in (formation,validation,test_size)) or validation<3 or test_size<3:
         raise ValueError('formation, validation and test_size must be integers; validation and test_size must be at least three')
     if formation-validation<max(20,max(c.lookback for _,c in candidates)):
@@ -66,7 +67,7 @@ def nested_universe(names, observations, formation, validation, test_size, base,
             performance=metrics(inner,cash,config.periods_per_year)
             count=sum(t['status']=='closed' for t in trade_ledger(inner))
             score=performance[objective]
-            status='insufficient_trades' if count<min_trades else 'undefined_score' if score is None else 'ok'
+            status=candidate_status(performance,objective,count,min_trades,max_validation_drawdown)
             choices.append({'id':ident,'status':status,'score':score if status=='ok' else None,
                             'validation_metrics':performance,'closed_trades':count,
                             'validation_pair':inner_folds[0]['selected'],
@@ -113,6 +114,7 @@ def main():
     p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--objective',choices=['sharpe','total_return'],required=True)
     p.add_argument('--min-trades',type=int,default=1)
+    p.add_argument('--max-validation-drawdown',type=float,help='maximum inner-validation drawdown as a positive fraction')
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
     p.add_argument('--max-q',type=float,default=.05)
     p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
@@ -150,7 +152,8 @@ def main():
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,
                     impact_bps_at_full_volume=args.impact_bps)
         rows,folds,tail=nested_universe(names,data,args.formation,args.validation,args.test_size,base,costs,specs,
-                                      objective=args.objective,min_trades=args.min_trades,max_q=args.max_q,metadata=metadata,
+                                      objective=args.objective,min_trades=args.min_trades,max_validation_drawdown=args.max_validation_drawdown,
+                                      max_q=args.max_q,metadata=metadata,
                                       allow_missing=args.allow_missing,symbol_fees=symbol_fees,open_observations=open_data,
                                       fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover)
         report={'input_sha256':file_hash(args.csv),'candidates_sha256':file_hash(args.candidates),
@@ -160,7 +163,7 @@ def main():
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation':args.formation,'validation':args.validation,'test_size':args.test_size,
-                'objective':args.objective,'min_trades':args.min_trades,'screen_method':args.screen_method,
+                'objective':args.objective,'min_trades':args.min_trades,'max_validation_drawdown':args.max_validation_drawdown,'screen_method':args.screen_method,
                 'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,'allow_missing':args.allow_missing,'fee_policy':'per_symbol' if symbol_fees is not None else 'common',
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,

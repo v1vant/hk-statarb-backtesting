@@ -95,6 +95,20 @@ class NestedSelectionTests(unittest.TestCase):
         rows,_,tail=nested_walk_forward(altered,80,25,25,with_open,self.costs,self.specs)
         self.assertEqual((len(rows),tail),(50,2))
 
+    def test_validation_drawdown_filter(self):
+        _, baseline, _ = nested_walk_forward(self.bars[:105],80,25,25,self.base,self.costs,
+                                              self.specs,'total_return',0)
+        losses = [-c['validation_metrics']['max_drawdown'] for c in baseline[0]['candidates']]
+        limit = min(losses)
+        _, folds, _ = nested_walk_forward(self.bars[:105],80,25,25,self.base,self.costs,
+                                          self.specs,'total_return',0,max_validation_drawdown=limit)
+        for choice, loss in zip(folds[0]['candidates'],losses):
+            self.assertEqual(choice['status'], 'excess_drawdown' if loss > limit else 'ok')
+        eligible = [c for c in folds[0]['candidates'] if c['status']=='ok']
+        self.assertEqual(folds[0]['selected'],max(eligible,key=lambda c:c['score'])['id'])
+        with self.assertRaises(ValueError):
+            nested_walk_forward(self.bars,80,25,25,self.base,self.costs,self.specs,max_validation_drawdown=float('nan'))
+
     def test_cli_end_to_end_with_cutoff_and_ledger(self):
         with tempfile.TemporaryDirectory() as directory:
             source=os.path.join(directory,'prices.csv'); candidates=os.path.join(directory,'candidates.json')
@@ -104,10 +118,11 @@ class NestedSelectionTests(unittest.TestCase):
                 for b in self.bars: w.writerow([b.date,b.x,b.y,b.x_open,b.y_open])
             with open(candidates,'w') as f: json.dump(self.specs,f)
             cutoff=self.bars[154].date
-            cmd=[sys.executable,'-m','statarb.nested','--csv',source,'--candidates',candidates,'--formation','80','--validation','25','--test-size','25','--objective','total_return','--fill-at','open','--end-date',cutoff,'--output',out,'--report',report]
+            cmd=[sys.executable,'-m','statarb.nested','--csv',source,'--candidates',candidates,'--formation','80','--validation','25','--test-size','25','--objective','total_return','--fill-at','open','--max-validation-drawdown','1','--end-date',cutoff,'--output',out,'--report',report]
             subprocess.run(cmd,check=True,capture_output=True,text=True)
             with open(report) as f: data=json.load(f)
             self.assertEqual(data['input_end'],cutoff); self.assertEqual(len(data['candidate_sha256']),64)
+            self.assertEqual(data['max_validation_drawdown'],1)
             with open(out,newline='') as f: daily=list(csv.DictReader(f))
             self.assertEqual(len(daily),75)
             subprocess.run([sys.executable,'-m','statarb.trades','--csv',out,'--output',ledger],check=True,capture_output=True,text=True)

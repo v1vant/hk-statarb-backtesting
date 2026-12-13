@@ -81,6 +81,21 @@ class NestedUniverseTests(unittest.TestCase):
         for key in ('state','z','qx','qy','sizing_x','sizing_y'):
             self.assertEqual(rows[0][key],altered[0][key])
 
+    def test_validation_drawdown_filter(self):
+        kwargs=dict(objective='total_return',min_trades=0,screen_method='distance',max_distance=1)
+        _, baseline, _ = nested_universe(self.names,self.data[:105],80,20,25,self.base,self.costs,self.specs,**kwargs)
+        losses=[-c['validation_metrics']['max_drawdown'] for c in baseline[0]['candidates']]
+        limit=min(losses)
+        _, folds, _ = nested_universe(self.names,self.data[:105],80,20,25,self.base,self.costs,self.specs,
+                                      max_validation_drawdown=limit,**kwargs)
+        for choice,loss in zip(folds[0]['candidates'],losses):
+            self.assertEqual(choice['status'],'excess_drawdown' if loss>limit else 'ok')
+        eligible=[c for c in folds[0]['candidates'] if c['status']=='ok']
+        self.assertEqual(folds[0]['selected'],max(eligible,key=lambda c:c['score'])['id'])
+        with self.assertRaises(ValueError):
+            nested_universe(self.names,self.data,80,20,25,self.base,self.costs,self.specs,
+                            max_validation_drawdown=-1,**kwargs)
+
     def test_no_qualifying_candidate_is_cash_and_short_tail_reported(self):
         specs=[dict(spec,entry=20) for spec in self.specs]
         rows,folds,tail=nested_universe(self.names,self.data[:132],80,20,25,self.base,self.costs,specs,
@@ -102,12 +117,13 @@ class NestedUniverseTests(unittest.TestCase):
             with open(candidates,'w') as f: json.dump(self.specs,f)
             cmd=[sys.executable,'-m','statarb.nested_universe','--csv',source,'--candidates',candidates,
                  '--formation','80','--validation','20','--test-size','25','--objective','total_return',
-                 '--screen-method','distance','--max-distance','1','--min-trades','0',
+                 '--screen-method','distance','--max-distance','1','--min-trades','0','--max-validation-drawdown','1',
                  '--end-date',self.data[129][0],'--output',out,'--report',report]
             proc=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(proc.returncode,0,proc.stderr)
             with open(report) as f: info=json.load(f)
             self.assertEqual(info['screen_method'],'distance')
+            self.assertEqual(info['max_validation_drawdown'],1)
             self.assertEqual(info['input_end'],self.data[129][0])
             self.assertEqual(len(info['folds']),2)
             self.assertEqual(len(info['input_sha256']),64)

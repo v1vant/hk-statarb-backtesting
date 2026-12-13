@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 from dataclasses import asdict, replace
 from itertools import groupby
 from pathlib import Path
@@ -11,7 +10,7 @@ from .bootstrap import file_hash
 from .core import Config, Costs, InsolvencyError, flat_rows, metrics
 from .fees import read_schedule, read_symbol_schedules
 from .metadata import SymbolDay, read_metadata
-from .nested import prepare_candidates
+from .nested import candidate_status, prepare_candidates, validate_drawdown_limit
 from .portfolio import SUM_FIELDS, SleeveInsolvencyError, walk_forward_portfolio
 from .screen import read_universe
 from .trades import FIELDS as TRADE_FIELDS, trade_ledger
@@ -27,10 +26,7 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
     candidates=prepare_candidates(specs,base)
     if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
     if type(min_trades) is not int or min_trades<0: raise ValueError('min_trades must be a nonnegative integer')
-    if max_validation_drawdown is not None and (isinstance(max_validation_drawdown,bool) or
-            not isinstance(max_validation_drawdown,(int,float)) or not math.isfinite(max_validation_drawdown) or
-            not 0<=max_validation_drawdown<=1):
-        raise ValueError('max_validation_drawdown must be a finite fraction in [0, 1]')
+    validate_drawdown_limit(max_validation_drawdown)
     if any(type(v) is not int for v in (formation,validation,test_size)) or validation<3 or test_size<3:
         raise ValueError('formation, validation and test_size must be integers; validation and test_size must be at least three')
     if formation-validation<max(20,max(c.lookback for _,c in candidates)):
@@ -72,10 +68,7 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
                     for trade in trade_ledger(list(group))]
             count=sum(trade['status']=='closed' for trade in trades)
             score=performance[objective]
-            status=('insufficient_trades' if count<min_trades else
-                    'excess_drawdown' if max_validation_drawdown is not None and
-                    -performance['max_drawdown']>max_validation_drawdown else
-                    'undefined_score' if score is None else 'ok')
+            status=candidate_status(performance,objective,count,min_trades,max_validation_drawdown)
             choices.append({'id':ident,'status':status,'score':score if status=='ok' else None,
                             'validation_metrics':performance,'closed_trades':count,
                             'validation_pairs':inner_folds[0]['selected_pairs'],

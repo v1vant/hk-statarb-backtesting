@@ -43,12 +43,28 @@ def prepare_candidates(specs, base):
     return out
 
 
-def nested_walk_forward(bars, formation, validation, test_size, base, costs, specs, objective='sharpe', min_trades=1):
+
+def validate_drawdown_limit(limit):
+    """Validate an optional maximum drawdown expressed as a positive fraction."""
+    if limit is not None and (isinstance(limit,bool) or not isinstance(limit,(int,float)) or
+                              not math.isfinite(limit) or not 0<=limit<=1):
+        raise ValueError('max_validation_drawdown must be a finite fraction in [0, 1]')
+
+
+def candidate_status(performance, objective, trades, min_trades, max_validation_drawdown):
+    """Apply predeclared eligibility rules before comparing validation scores."""
+    if trades<min_trades: return 'insufficient_trades'
+    if max_validation_drawdown is not None and -performance['max_drawdown']>max_validation_drawdown:
+        return 'excess_drawdown'
+    return 'undefined_score' if performance[objective] is None else 'ok'
+
+def nested_walk_forward(bars, formation, validation, test_size, base, costs, specs, objective='sharpe', min_trades=1, *, max_validation_drawdown=None):
     """Select on past validation only, then refit and trade the next outer fold."""
     validate(bars)
     candidates=prepare_candidates(specs,base)
     if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
     if type(min_trades) is not int or min_trades<0: raise ValueError('min_trades must be a non-negative integer')
+    validate_drawdown_limit(max_validation_drawdown)
     if any(type(v) is not int for v in (formation,validation,test_size)) or validation<3 or test_size<3:
         raise ValueError('formation, validation and test_size must be integers; validation and test_size must be at least three')
     if formation-validation < max(3,max(c.lookback for _,c in candidates)):
@@ -82,7 +98,7 @@ def nested_walk_forward(bars, formation, validation, test_size, base, costs, spe
             performance=metrics(inner,cash,config.periods_per_year)
             trades=len([t for t in trade_ledger(inner) if t['status']=='closed'])
             score=performance[objective]
-            status='insufficient_trades' if trades<min_trades else 'undefined_score' if score is None else 'ok'
+            status=candidate_status(performance,objective,trades,min_trades,max_validation_drawdown)
             choices.append({'id':ident,'status':status,'score':score if status=='ok' else None,
                             'validation_metrics':performance,'closed_trades':trades,'alpha':alpha,'beta':beta})
             if status=='ok' and (best is None or score>best[0]):
@@ -116,6 +132,7 @@ def main():
     p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--objective',required=True,choices=['sharpe','total_return'])
     p.add_argument('--min-trades',type=int,default=1)
+    p.add_argument('--max-validation-drawdown',type=float,help='maximum inner-validation drawdown as a positive fraction')
     p.add_argument('--end-date',help='inclusive ISO date; later prices excluded from all calculations')
     p.add_argument('--fill-at',choices=['open','close'],default='close')
     p.add_argument('--signal-scale',choices=['standard','mad'],default='standard',help='default normalization; candidates may override')
@@ -155,14 +172,15 @@ def main():
         xs=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None
         ys=read_schedule(args.fee_schedule_y) if args.fee_schedule_y else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,x_tax_schedule=xs,y_tax_schedule=ys,impact_bps_at_full_volume=args.impact_bps)
-        rows,folds,tail=nested_walk_forward(bars,args.formation,args.validation,args.test_size,base,costs,specs,args.objective,args.min_trades)
+        rows,folds,tail=nested_walk_forward(bars,args.formation,args.validation,args.test_size,base,costs,specs,args.objective,args.min_trades,
+                                            max_validation_drawdown=args.max_validation_drawdown)
         report={'data':'csv' if args.csv else 'synthetic','input_sha256':file_hash(args.csv) if args.csv else None,
                 'candidate_sha256':file_hash(args.candidates),'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
                 'fee_schedule_x_sha256':file_hash(args.fee_schedule_x) if args.fee_schedule_x else None,
                 'fee_schedule_y_sha256':file_hash(args.fee_schedule_y) if args.fee_schedule_y else None,
                 'end_date':args.end_date,'input_start':bars[0].date,'input_end':bars[-1].date,
                 'formation':args.formation,'validation':args.validation,'test_size':args.test_size,
-                'objective':args.objective,'min_trades':args.min_trades,'base_config':asdict(base),
+                'objective':args.objective,'min_trades':args.min_trades,'max_validation_drawdown':args.max_validation_drawdown,'base_config':asdict(base),
                 'candidate_specs':specs,'costs':asdict(costs),'metrics':metrics(rows,base.initial_cash,base.periods_per_year),
                 'untested_tail_bars':tail,'folds':folds}
         with open(args.output,'w',newline='',encoding='utf-8') as f:
