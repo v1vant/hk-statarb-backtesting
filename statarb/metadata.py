@@ -18,6 +18,7 @@ class SymbolDay:
     volume: float | None = None
     group: str | None = None
     tradable: bool | None = None
+    dividend_withholding: float | None = None
 
     def __post_init__(self):
         if type(self.eligible) is not bool or type(self.shortable) is not bool:
@@ -36,6 +37,9 @@ class SymbolDay:
             raise ValueError('recall must be a boolean or None')
         if self.tradable is not None and type(self.tradable) is not bool:
             raise ValueError('tradable must be a boolean or None')
+        v=self.dividend_withholding
+        if v is not None and (isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) or not 0<=v<=1):
+            raise ValueError('dividend_withholding must be finite and in [0, 1]')
 
 
 def read_metadata(path, names, observations, end_date=None):
@@ -75,7 +79,8 @@ def read_metadata(path, names, observations, end_date=None):
                                        flag('recall') if 'recall' in row else None,
                                        float(row['volume']) if 'volume' in row else None,
                                        row['group'] if 'group' in row else None,
-                                       flag('tradable') if 'tradable' in row else None)
+                                       flag('tradable') if 'tradable' in row else None,
+                                       float(row['dividend_withholding']) if 'dividend_withholding' in row else None)
             except (TypeError,ValueError) as exc:
                 raise ValueError(f'invalid metadata for {day}, {symbol}: {exc}') from exc
     if len(records) != len(valid_dates)*len(valid_names):

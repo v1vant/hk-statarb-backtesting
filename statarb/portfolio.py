@@ -19,7 +19,7 @@ from .universe import _backtest_selected, _screen_formation, _validate_universe_
 
 
 SUM_FIELDS=('equity','cash','turnover','buy_notional','sell_notional','fees','tax','tax_x','tax_y',
-            'execution_cost','impact_cost','borrow','borrow_x','borrow_y','dividend','dividend_withholding')
+            'execution_cost','impact_cost','borrow','borrow_x','borrow_y','dividend','dividend_withholding','dividend_withholding_x','dividend_withholding_y')
 
 
 class SleeveInsolvencyError(InsolvencyError):

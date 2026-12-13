@@ -9,9 +9,11 @@ from dataclasses import replace
 from unittest.mock import patch
 from statarb import Bar, Config, Costs, backtest, metrics
 from statarb.benchmark import buy_and_hold
-from statarb.data import synthetic
-from statarb.metadata import SymbolDay
+from statarb.data import read_csv, synthetic
+from statarb.ingest import read_long, convert
+from statarb.metadata import SymbolDay, read_metadata
 from statarb.portfolio import walk_forward_portfolio
+from statarb.universe import walk_forward_universe
 from statarb.portfolio_exposure import portfolio_exposure
 from statarb.trades import trade_ledger, summarize
 
@@ -42,12 +44,67 @@ class DividendWithholdingTests(unittest.TestCase):
         self.assertAlmostEqual(zero[-1]['equity']-rows[-1]['equity'],withheld)
         self.assertEqual(backtest(self.bars,0,1,replace(self.cfg,dividend_withholding=1),Costs(),self.history)[1]['dividend'], -short_payment)
 
+    def test_per_leg_rates_override_default_only_on_long_credits(self):
+        bars=list(self.bars)
+        bars[1]=replace(bars[1],x_dividend_withholding=.4,y_dividend_withholding=.9)
+        rows=backtest(bars,0,1,self.cfg,Costs(),self.history,liquidate=True)
+        quantity=1000/23
+        self.assertAlmostEqual(rows[1]['dividend_withholding_x'],2*quantity*.25*.4)
+        self.assertEqual(rows[1]['dividend_withholding_y'],0)  # y is short
+        self.assertEqual((rows[1]['withholding_rate_x'],rows[1]['withholding_rate_y']),(.4,.9))
+        self.assertAlmostEqual(metrics(rows,1000)['dividend_withholding_x'],rows[1]['dividend_withholding'])
+        trade=trade_ledger(rows)[0]
+        self.assertAlmostEqual(trade['dividend_withholding_x'],rows[1]['dividend_withholding'])
+        self.assertEqual(trade['dividend_withholding_y'],0)
+        momentum=replace(self.cfg,signal_mode='momentum')
+        opposite=backtest(bars,0,1,momentum,Costs(),self.history,liquidate=True)
+        self.assertEqual(opposite[1]['dividend_withholding_x'],0)  # x is short
+        self.assertAlmostEqual(opposite[1]['dividend_withholding_y'],quantity*1.3*.9)
+        # Unspecified rates fall back to the shared account rate.
+        fallback=backtest(self.bars,0,1,self.cfg,Costs(),self.history)
+        self.assertEqual((fallback[1]['withholding_rate_x'],fallback[1]['withholding_rate_y']),(.2,.2))
+        for invalid in (-.1,1.1,True,float('nan')):
+            with self.assertRaises(ValueError):
+                backtest([bars[0],replace(bars[1],x_dividend_withholding=invalid),bars[2]],0,1,self.cfg,Costs(),self.history)
+            with self.assertRaises(ValueError): SymbolDay(True,True,1,0,1,dividend_withholding=invalid)
+
+    def test_per_day_rates_flow_through_importer_and_universe(self):
+        bars=synthetic(105)
+        with tempfile.TemporaryDirectory() as d:
+            source=os.path.join(d,'long.csv'); meta_path=os.path.join(d,'metadata.csv'); pair_path=os.path.join(d,'pair.csv')
+            with open(source,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['date','symbol','close','eligible','shortable','lot','dividend','split','dividend_withholding'])
+                for i,b in enumerate(bars):
+                    for name,price in [('X',b.x),('Y',b.y)]:
+                        w.writerow([b.date,name,price,1,1,1,1,1,(.4 if i>=80 else .1) if name=='X' else .3])
+            days,names,records=read_long(source,require_metadata=True)
+            wide,metarows,_=convert(days,names,records,require_metadata=True)
+            with open(meta_path,'w',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=metarows[0]); w.writeheader(); w.writerows(metarows)
+            data=[(row['date'],[row[name] for name in names]) for row in wide]
+            metadata=read_metadata(meta_path,names,data)
+            self.assertEqual(metadata[(days[80],'X')].dividend_withholding,.4)
+            candidates=[dict(x='X',y='Y',alpha=10,beta=1.2,distance=.001,status='ok')]
+            with patch('statarb.universe.distance_screen',return_value=candidates):
+                rows,_,_=walk_forward_universe(names,data,80,25,replace(self.cfg,lookback=10,entry=1.2),Costs(),
+                                               metadata=metadata,screen_method='distance',max_distance=1)
+            self.assertTrue(all(r['withholding_rate_x']==.4 and r['withholding_rate_y']==.3 for r in rows))
+            with open(pair_path,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['date','x','y','x_dividend_withholding'])
+                w.writerows([b.date,b.x,b.y,.4] for b in bars[:3])
+            self.assertEqual(read_csv(pair_path)[0].x_dividend_withholding,.4)
+            with open(pair_path,'a') as f: f.write('2021-01-01,1,1,\n')
+            with self.assertRaises(ValueError): read_csv(pair_path)
+
     def test_benchmark_and_invalid_rates(self):
         base=buy_and_hold(self.bars,1000,.5,Costs())
         taxed=buy_and_hold(self.bars,1000,.5,Costs(),dividend_withholding=.2)
         self.assertEqual(taxed[0]['dividend_withholding'],0)
         self.assertAlmostEqual(taxed[1]['dividend_withholding'],(100*.25+(500/13)*1.3)*.2)
         self.assertAlmostEqual(base[-1]['equity']-taxed[-1]['equity'],taxed[1]['dividend_withholding'])
+        overrides=[self.bars[0],replace(self.bars[1],x_dividend_withholding=.4,y_dividend_withholding=0),self.bars[2]]
+        different=buy_and_hold(overrides,1000,.5,Costs(),dividend_withholding=.2)
+        self.assertAlmostEqual(different[1]['dividend_withholding'],100*.25*.4)
         for value in (-.1,1.1,True,float('nan')):
             with self.assertRaises(ValueError): replace(self.cfg,dividend_withholding=value)
             with self.assertRaises(ValueError): buy_and_hold(self.bars,1000,.5,Costs(),dividend_withholding=value)

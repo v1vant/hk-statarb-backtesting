@@ -39,11 +39,14 @@ def buy_and_hold(bars, initial_equity, x_weight, costs, *, liquidate=False, divi
     cash=initial_equity-x_notional-y_notional-fees
     rows=[]
     for index,bar in enumerate(bars):
-        dividend=withholding=0.0
+        dividend=withholding=withholding_x=withholding_y=0.0
+        rate_x=dividend_withholding if bar.x_dividend_withholding is None else bar.x_dividend_withholding
+        rate_y=dividend_withholding if bar.y_dividend_withholding is None else bar.y_dividend_withholding
         if index:
             qx*=bar.x_split; qy*=bar.y_split
             gross=qx*bar.x_dividend+qy*bar.y_dividend
-            withholding=gross*dividend_withholding
+            withholding_x=qx*bar.x_dividend*rate_x; withholding_y=qy*bar.y_dividend*rate_y
+            withholding=withholding_x+withholding_y
             dividend=gross-withholding
             cash+=dividend
         daily_fees=fees if index==0 else 0.0
@@ -59,7 +62,8 @@ def buy_and_hold(bars, initial_equity, x_weight, costs, *, liquidate=False, divi
             raise ValueError(f'invalid benchmark account value on {bar.date}')
         rows.append({'date':bar.date,'equity':equity,'cash':cash,'qx':qx,'qy':qy,
                      'x_price':bar.x,'y_price':bar.y,'fees':daily_fees,
-                     'dividend':dividend,'dividend_withholding':withholding})
+                     'dividend':dividend,'dividend_withholding':withholding,'dividend_withholding_x':withholding_x,
+                     'dividend_withholding_y':withholding_y,'withholding_rate_x':rate_x,'withholding_rate_y':rate_y})
     return rows
 
 

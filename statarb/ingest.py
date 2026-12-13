@@ -51,7 +51,8 @@ def read_long(path, require_metadata=False):
                                    flag('recall') if 'recall' in columns else None,
                                    float(row['volume']) if 'volume' in columns else None,
                                    row['group'] if 'group' in columns else None,
-                                   flag('tradable') if 'tradable' in columns else None)
+                                   flag('tradable') if 'tradable' in columns else None,
+                                   float(row['dividend_withholding']) if 'dividend_withholding' in columns else None)
                 except (TypeError,ValueError) as exc:
                     raise ValueError(f'invalid metadata on line {line}: {exc}') from exc
             records[key]=(value,meta)
@@ -86,6 +87,7 @@ def convert(days,symbols,records,allow_missing=False,require_metadata=False):
                 if m.volume is not None: item['volume']=m.volume
                 if m.group is not None: item['group']=m.group
                 if m.tradable is not None: item['tradable']=int(m.tradable)
+                if m.dividend_withholding is not None: item['dividend_withholding']=m.dividend_withholding
                 metadata.append(item)
         prices.append(price_row)
     if metadata and any(item.keys()!=metadata[0].keys() for item in metadata):
