@@ -98,6 +98,11 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
             writer.writerows([['down',symbol,-.1] for symbol in ('X','Y','Z','W')])
         run('statarb.stress','--exposure',path('exposure.json'),'--scenarios',path('scenarios.csv'),
             '--output',path('stress.json'))
+        with open(path('group-scenarios.csv'),'w',newline='',encoding='utf-8') as f:
+            writer=csv.writer(f); writer.writerow(['scenario','group','shock'])
+            writer.writerows([['sector','A',-.1],['sector','B',.1]])
+        run('statarb.stress','--exposure',path('exposure.json'),'--group-scenarios',path('group-scenarios.csv'),
+            '--output',path('group-stress.json'))
         run('statarb.portfolio_liquidity','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
             '--selection-report',path('portfolio.json'),'--symbol-volumes',path('volumes.csv'),
             '--output',path('liquidity.json'))

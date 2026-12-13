@@ -1,0 +1,5 @@
+scenario,group,shock
+sector_divergence,banks,-0.10
+sector_divergence,other,0.10
+market_down,banks,-0.15
+market_down,other,-0.15
