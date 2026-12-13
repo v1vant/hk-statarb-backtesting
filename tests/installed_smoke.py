@@ -34,7 +34,7 @@ def main():
                  'statarb.ingest','statarb.liquidity','statarb.merge_csv','statarb.manifest','statarb.market_exposure','statarb.nested',
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
                  'statarb.portfolio','statarb.portfolio_exposure','statarb.portfolio_liquidity',
-                 'statarb.relative_performance','statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.stationarity','statarb.trades',
+                 'statarb.relative_performance','statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.stationarity','statarb.stress','statarb.trades',
                  'statarb.universe','statarb.universe_benchmark','statarb.universe_sensitivity']
         for module in modules: run(module,'--help')
         generator='''import csv, sys
@@ -93,6 +93,11 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
                 for symbol in ('X','Y','Z','W'): writer.writerow([row['date'],symbol,'A' if symbol in ('X','Y') else 'B'])
         run('statarb.portfolio_exposure','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
             '--selection-report',path('portfolio.json'),'--group-metadata',path('groups.csv'),'--output',path('exposure.json'))
+        with open(path('scenarios.csv'),'w',newline='',encoding='utf-8') as f:
+            writer=csv.writer(f); writer.writerow(['scenario','symbol','shock'])
+            writer.writerows([['down',symbol,-.1] for symbol in ('X','Y','Z','W')])
+        run('statarb.stress','--exposure',path('exposure.json'),'--scenarios',path('scenarios.csv'),
+            '--output',path('stress.json'))
         run('statarb.portfolio_liquidity','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
             '--selection-report',path('portfolio.json'),'--symbol-volumes',path('volumes.csv'),
             '--output',path('liquidity.json'))

@@ -1,0 +1,9 @@
+scenario,symbol,shock
+wide_divergence,X,-0.10
+wide_divergence,Y,0.10
+wide_divergence,Z,-0.10
+wide_divergence,W,0.10
+market_down,X,-0.15
+market_down,Y,-0.15
+market_down,Z,-0.15
+market_down,W,-0.15

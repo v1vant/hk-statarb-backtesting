@@ -501,6 +501,17 @@ python3 -m statarb.portfolio_exposure --portfolio /tmp/portfolio.csv \
 
 To inspect sector or other classification concentration, add `--group-metadata /data/groups.csv` to the exposure command. The file must contain `date,symbol,group` rows with an explicit group for every selected symbol on every relevant portfolio date; the complete dated metadata file can be used if it contains `group`. The report adds per-date long, short, gross and net exposures for each group, expressed as fractions of portfolio equity, plus maximum group gross and absolute net exposures. It rejects missing or duplicate classifications rather than filling them, and records the input hash. Group labels are user-supplied and can change by date; they must be appropriate to the historical observation. These are marked notional exposures, not beta-adjusted exposures, limits, intraday peaks or guarantees of diversification.
 
+To inspect hypothetical gaps against the marked positions, provide a `scenario,symbol,shock` CSV and run:
+
+```bash
+python3 -m statarb.stress --exposure /tmp/portfolio-exposure.json \
+  --scenarios /data/shocks.csv --output /tmp/stress.json --daily /tmp/stress-daily.csv
+```
+
+A shock is a simple price change: `-0.10` means a 10% fall and `0.20` a 20% rise. Each scenario must explicitly cover every symbol appearing in the exposure report, including selected symbols with zero holdings; unneeded extra symbols are recorded. The tool applies each static shock independently to each marked date as `sum(signed notional × shock)`, then reports stressed equity and the worst percentage result. It rechecks the supplied gross and net exposures and identifies nonpositive stressed equity. See `examples/stress_scenarios_synthetic.csv` for the format.
+
+This is a linear, instantaneous mark-to-market thought experiment, not a backtest, probability estimate, loss limit or margin model. It does not model correlations beyond the shocks supplied, trading, liquidity, fees, position changes, borrow recalls or forced liquidation. A short can lose more than the available equity when the supplied upward shock is large. Predeclare plausible scenarios and use independent, historically appropriate inputs.
+
 To audit prior-volume order sizes across all portfolio sleeves, supply a wide symbol-volume file:
 
 ```bash
