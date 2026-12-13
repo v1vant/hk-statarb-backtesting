@@ -13,6 +13,7 @@ This document is a practical starting point for a research process, not a claim 
 
 ## Hong Kong sources and practical constraints
 
+- [HKEX historical data products](https://www.hkex.com.hk/Global/Exchange/FAQ/Market-Data/Getting-Market-Data/Historical-Data?sc_lang=en) describes ordering, sample files and licensing. Verify coverage, point-in-time availability, price adjustment and usage terms for the chosen dataset before importing.
 - [HKEX securities transaction fees](https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction?sc_lang=en) describes exchange and levy schedules; confirm historical effective dates, stamp duty, broker and clearing charges for each security. The flat built-in default and the dated 2023 example are illustrative; fee schedules can be provided for changing and side-specific rates.
 - [HKEX regulated short selling](https://www.hkex.com.hk/services/trading/securities/overview/regulated-short-selling?sc_lang=en) explains designated securities and the tick rule. Eligibility changes over time; the current list cannot be substituted for historical eligibility. Borrow locates, recall risk and financing are separate concerns.
 - [HKEX short-selling designated list example](https://www.hkex.com.hk/eng/market/sec_tradinfo/ds20261211.htm) is a dated snapshot, not a point-in-time history or a recommendation. Check the relevant dated list for each observation.

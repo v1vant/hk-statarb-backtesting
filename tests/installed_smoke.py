@@ -31,7 +31,7 @@ def main():
             raise RuntimeError('smoke test requires a non-editable installation outside the checkout')
         modules=['statarb','statarb.audit','statarb.benchmark','statarb.bootstrap',
                  'statarb.diagnostics','statarb.drawdowns','statarb.exposure','statarb.hk_fee_estimate',
-                 'statarb.ingest','statarb.liquidity','statarb.manifest','statarb.market_exposure','statarb.nested',
+                 'statarb.ingest','statarb.liquidity','statarb.merge_csv','statarb.manifest','statarb.market_exposure','statarb.nested',
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
                  'statarb.portfolio','statarb.portfolio_exposure','statarb.portfolio_liquidity',
                  'statarb.relative_performance','statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.stationarity','statarb.trades',
@@ -58,6 +58,17 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
         with open(path('classes.csv'),'w',newline='',encoding='utf-8') as f:
             writer=csv.writer(f); writer.writerow(['symbol','effective_date','stamp_eligible'])
             writer.writerows([[s,'2023-01-01',1] for s in ('X','Y','Z','W')])
+        with open(path('wide.csv'),newline='',encoding='utf-8') as f: price_rows=list(csv.DictReader(f))
+        for symbol in ('X','Y'):
+            with open(path(symbol+'.csv'),'w',newline='',encoding='utf-8') as f:
+                writer=csv.writer(f); writer.writerow(['date','close','volume'])
+                writer.writerows([row['date'],row[symbol],100000] for row in price_rows)
+        run('statarb.merge_csv','--symbol','X',path('X.csv'),'--symbol','Y',path('Y.csv'),
+            '--source','synthetic','--price-basis','raw','--output',path('merged.csv'),
+            '--volumes',path('merged-volumes.csv'),'--manifest',path('merge.json'))
+        with open(path('merge.json'),encoding='utf-8') as f: merged=json.load(f)
+        if merged['dates']!=len(price_rows) or merged['missing']['X']['close']:
+            raise RuntimeError('installed merge adapter produced unexpected coverage')
         run('statarb.audit','--csv',path('wide.csv'),'--output',path('audit.json'))
         run('statarb.nested_portfolio','--csv',path('wide.csv'),'--candidates',path('candidates.json'),
             '--formation','80','--validation','20','--test-size','25','--objective','total_return',

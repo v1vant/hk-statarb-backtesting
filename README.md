@@ -99,6 +99,21 @@ Add `--metadata /tmp/metadata.csv` to account for supplied splits and cash divid
 
 Add `--expected-sessions sessions.csv` to flag expected dates absent from the entire price file and observed dates not in the list. The CSV needs one strictly increasing ISO `date` column; include precisely the period to audit. Returns, identical-price runs and zero-volume runs break across missing or unexpected sessions. The tool does not create a market calendar or distinguish half-days, holidays, typhoons and suspensions; build and verify the session list for the relevant venue and period using sources such as the [HKEX calendar](https://www.hkex.com.hk/News/HKEX-Calendar?sc_lang=en). The audit cannot detect every bad price, prove a quote executable or eliminate survivorship bias. Its JSON includes input hashes and flags, and no source file is changed.
 
+## Merging per-symbol daily files
+
+If each security is supplied as a separate CSV with lowercase `date,close` columns, use the offline adapter to produce aligned universe files:
+
+```bash
+python3 -m statarb.merge_csv --symbol 0005.HK /data/0005.csv --symbol 0011.HK /data/0011.csv \
+  --source "provider and dataset" --price-basis raw --expected-sessions /data/hk-sessions.csv \
+  --output /tmp/universe.csv --opens /tmp/opens.csv --volumes /tmp/volumes.csv \
+  --manifest /tmp/merge-manifest.json
+```
+
+The input order determines symbol order. Requesting `--opens` or `--volumes` requires the corresponding lowercase `open` or `volume` column in every source file. Blank cells and absent symbol dates remain blank; zero volume remains zero. With `--expected-sessions`, supply the complete intended period as a sorted `date` CSV, and source rows outside that calendar cause an error. Without it, the union of dates in the files is used, so a day missing from every source cannot be detected. The report records source-file hashes, the declared price basis and missing counts; the declaration does not verify the provider's actual adjustment policy, currency, time zone or rights.
+
+Wide opens can be passed to a universe runner, and wide volumes can be used with liquidity diagnostics. They do not constitute the complete point-in-time metadata required for eligibility, borrow, actions or volume-constrained execution; supply those separately. Use raw prices with matching actions, review exchange sessions and missing values, and do not forward-fill suspensions. HKEX provides [historical data product information](https://www.hkex.com.hk/Global/Exchange/FAQ/Market-Data/Getting-Market-Data/Historical-Data?sc_lang=en); access and usage terms depend on the dataset. No vendor data is bundled or downloaded by this adapter.
+
 ## Strategies and timing
 
 - `spread`: ordinary least squares fits `y = alpha + beta*x` on the formation sample, then trades the fixed-share spread `y - alpha - beta*x` using rolling z-score entry and exit thresholds.
