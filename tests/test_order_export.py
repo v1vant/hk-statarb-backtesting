@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from statarb import Config, Costs, backtest, fit_ols
 from statarb.data import synthetic
 from statarb.hk_fee_estimate import estimate_orders
-from statarb.order_export import reconstruct
+from statarb.order_export import ClassificationSchedule, read_classifications, reconstruct
 
 
 class OrderExportTests(unittest.TestCase):
@@ -41,6 +41,36 @@ class OrderExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'turnover'):
             reconstruct(tampered,self.classes,fixed_symbols=['X','Y'])
 
+    def test_effective_dated_classifications_are_as_of_each_trade(self):
+        baseline=reconstruct(self.rows,self.classes,fixed_symbols=['X','Y'])
+        xdates=sorted({e['date'] for e in baseline if e['symbol']=='X'})
+        self.assertGreater(len(xdates),1)
+        cutoff=xdates[1]
+        schedule=ClassificationSchedule((('2023-01-01',True),(cutoff,False)))
+        orders=reconstruct(self.rows,{'X':schedule,'Y':False},fixed_symbols=['X','Y'])
+        self.assertTrue(all(e['stamp_eligible']==('1' if e['date']<cutoff else '0')
+                            for e in orders if e['symbol']=='X'))
+        with self.assertRaisesRegex(ValueError,'does not cover'):
+            reconstruct(self.rows,{'X':ClassificationSchedule(((cutoff,True),)),'Y':False},
+                        fixed_symbols=['X','Y'])
+        for entries in ((('2024-01-01',True),('2024-01-01',False)),
+                        (('2024-02-01',True),('2024-01-01',False)),
+                        (('2024-01-01','false'),), (('bad',True),)):
+            with self.assertRaises(ValueError): ClassificationSchedule(entries)
+
+    def test_dated_classification_csv(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=os.path.join(d,'classes.csv')
+            with open(path,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['symbol','effective_date','stamp_eligible'])
+                w.writerows([['X','2023-01-01',1],['Y','2023-01-01',0],['X','2024-06-01',0]])
+            classes=read_classifications(path)
+            self.assertTrue(classes['X'].at('2024-05-31'))
+            self.assertFalse(classes['X'].at('2024-06-01'))
+            self.assertFalse(classes['Y'].at('2024-06-01'))
+            with open(path,'a') as f: f.write('X,2024-06-01,1\n')
+            with self.assertRaises(ValueError): read_classifications(path)
+
     def test_split_while_held_does_not_create_a_transaction(self):
         # Construct real backtest results with a 2-for-1 split during an open trade.
         baseline=self.rows
@@ -63,7 +93,8 @@ class OrderExportTests(unittest.TestCase):
             with open(daily,'w',newline='') as f:
                 w=csv.DictWriter(f,fieldnames=rows[0]); w.writeheader(); w.writerows(rows)
             with open(classes,'w',newline='') as f:
-                w=csv.writer(f); w.writerow(['symbol','stamp_eligible']); w.writerows([['X',1],['Y',0]])
+                w=csv.writer(f); w.writerow(['symbol','effective_date','stamp_eligible']);
+                w.writerows([['X','2023-01-01',1],['Y','2023-01-01',0]])
             cmd=[sys.executable,'-m','statarb.order_export','--csv',daily,'--classifications',classes,'--output',orders]
             result=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
