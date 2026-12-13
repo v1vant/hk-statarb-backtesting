@@ -146,17 +146,49 @@ def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, 
             if _screen_cache is not None: _screen_cache[key]=deepcopy(candidates)
     else:
         candidates = []
+    # Screening results may come from a run-local cache. Annotate a private
+    # copy so selection decisions cannot mutate the cached formation result.
+    candidates=deepcopy(candidates)
     qfield='p_adjusted_'+fdr_method if screen_method=='cointegration' else 'distance'
     threshold=max_q if screen_method=='cointegration' else max_distance
     pair_order={pair:index for index,pair in enumerate(combinations(included,2))}
-    eligible = [r for r in candidates if r['status'] == 'ok' and r['beta'] > 0 and r[qfield] <= threshold
-                and ((min_half_life is None and max_half_life is None) or
-                     (r.get('half_life_bars') is not None and
-                      (min_half_life is None or r['half_life_bars']>=min_half_life) and
-                      (max_half_life is None or r['half_life_bars']<=max_half_life)))]
+    eligible=[]
+    for candidate in candidates:
+        reasons=[]
+        if candidate.get('status')!='ok':
+            reasons.append('screen_failed')
+        else:
+            beta=candidate.get('beta'); score=candidate.get(qfield)
+            if isinstance(beta,bool) or not isinstance(beta,(int,float)) or not math.isfinite(beta) or beta<=0:
+                reasons.append('invalid_hedge_ratio')
+            if (isinstance(score,bool) or not isinstance(score,(int,float)) or not math.isfinite(score) or
+                    score<0 or (screen_method=='cointegration' and score>1)):
+                reasons.append('invalid_screen_score')
+            elif score>threshold:
+                reasons.append('screen_score_above_threshold')
+            if min_half_life is not None or max_half_life is not None:
+                half=candidate.get('half_life_bars')
+                if isinstance(half,bool) or not isinstance(half,(int,float)) or not math.isfinite(half) or half<=0:
+                    reasons.append('half_life_undefined')
+                else:
+                    if min_half_life is not None and half<min_half_life: reasons.append('half_life_below_min')
+                    if max_half_life is not None and half>max_half_life: reasons.append('half_life_above_max')
+        candidate['eligibility_reasons']=reasons
+        candidate['eligible']=not reasons
+        candidate['eligible_rank']=None
+        if not reasons: eligible.append(candidate)
     eligible.sort(key=lambda r:(r[qfield],pair_order[(r['x'],r['y'])]))
+    for rank,candidate in enumerate(eligible,1): candidate['eligible_rank']=rank
     return included,excluded,candidates,eligible,turnovers
 
+
+
+def _mark_selection(candidates, selected):
+    """Annotate whether an eligible pair was actually selected for the fold."""
+    chosen={(candidate['x'],candidate['y']) for candidate in selected}
+    for candidate in candidates:
+        candidate['selection_status']=('ineligible' if not candidate['eligible'] else
+            'selected' if (candidate['x'],candidate['y']) in chosen else 'not_selected')
 
 def _backtest_selected(selected, names, train, test, config, costs, metadata, symbol_fees, opens_by_date, fold_id):
     """Backtest one selected pair, failing on missing selected-pair execution data."""
@@ -222,6 +254,7 @@ def walk_forward_universe(names, observations, formation, test_size, config, cos
         included,excluded,candidates,eligible,turnovers=_screen_formation(
             names,train,metadata,screen_method,fdr_method,max_q,max_distance,_screen_cache,same_group,min_avg_turnover,max_half_life,min_half_life)
         selected = eligible[0] if eligible else None
+        _mark_selection(candidates,[selected] if selected else [])
         fold_id = len(folds) + 1
         if selected:
             result=_backtest_selected(selected,names,train,test,replace(config,initial_cash=cash),
