@@ -378,6 +378,17 @@ Each outer formation window is divided into inner formation and validation. For 
 
 The report contains each validation pair, screening candidates, score, selected strategy, outer screen, dates and fold metrics. Both distance and optional cointegration screens are supported, along with cutoff, metadata, open-price, symbol-fee, borrow, volume and impact options; see `--help`. The output works with the trade ledger and other daily reports. This is one selected pair and one selected strategy per fold, not a multi-pair portfolio. It does not correct for trying many universes, candidates or research configurations, and repeatedly using outer results for tuning consumes them. Reserve a separate final holdout. Missing selected-pair test prices or unusable required volume abort the run rather than selecting a different pair using future information.
 
+### Drawdown episodes
+
+The aggregate maximum drawdown does not show how long a strategy remained below a previous peak. Inspect each episode from a daily equity CSV with:
+
+```bash
+python3 -m statarb.drawdowns --csv /tmp/portfolio.csv --initial-equity 1000000 \
+  --output /tmp/drawdowns.json
+```
+
+The report identifies the peak, first underwater date, trough, first recovery date and number of observed bars strictly below the peak. An unrecovered final episode has no recovery date. The initial equity is an undated starting peak, so a loss on the first reported day is included. Ties at a peak establish the most recent peak date; ties at a trough retain the first occurrence. These are observations, not calendar-day durations, and describe the supplied equity curve without estimating future recovery.
+
 ### Multi-pair portfolio
 
 `statarb.portfolio` selects up to a predeclared number of disjoint pairs in each formation window and allocates equal capital to each selected pair for the following fold:
