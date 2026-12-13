@@ -61,10 +61,11 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
         with open(path('wide.csv'),newline='',encoding='utf-8') as f: price_rows=list(csv.DictReader(f))
         for symbol in ('X','Y'):
             with open(path(symbol+'.csv'),'w',newline='',encoding='utf-8') as f:
-                writer=csv.writer(f); writer.writerow(['date','close','volume'])
+                writer=csv.writer(f); writer.writerow(['Date','Close','Volume'])
                 writer.writerows([row['date'],row[symbol],100000] for row in price_rows)
         run('statarb.merge_csv','--symbol','X',path('X.csv'),'--symbol','Y',path('Y.csv'),
-            '--source','synthetic','--price-basis','raw','--output',path('merged.csv'),
+            '--source','synthetic','--price-basis','raw','--date-column','Date','--close-column','Close',
+            '--volume-column','Volume','--output',path('merged.csv'),
             '--volumes',path('merged-volumes.csv'),'--manifest',path('merge.json'))
         with open(path('merge.json'),encoding='utf-8') as f: merged=json.load(f)
         if merged['dates']!=len(price_rows) or merged['missing']['X']['close']:

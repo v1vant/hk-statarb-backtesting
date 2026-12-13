@@ -11,24 +11,24 @@ from .audit import read_sessions
 from .bootstrap import file_hash
 
 
-def _read(path, *, require_opens, require_volumes):
+def _read(path, *, require_opens, require_volumes, column_map):
     data={}; previous=''
     with open(path,newline='',encoding='utf-8-sig') as f:
         reader=csv.DictReader(f); columns=reader.fieldnames or []
-        required={'date','close'} | ({'open'} if require_opens else set()) | ({'volume'} if require_volumes else set())
+        required={column_map['date'],column_map['close']} | ({column_map['open']} if require_opens else set()) | ({column_map['volume']} if require_volumes else set())
         if not required.issubset(columns) or len(columns)!=len(set(columns)) or any(not name for name in columns):
-            raise ValueError('symbol CSV requires unique date,close columns and requested open/volume columns')
+            raise ValueError('symbol CSV requires unique mapped date/close and requested open/volume columns')
         for row in reader:
             if None in row or any(value is None for value in row.values()):
                 raise ValueError('symbol CSV row has the wrong number of fields')
-            day=row['date']
+            day=row[column_map['date']]
             try:
                 if date.fromisoformat(day).isoformat()!=day or day<=previous: raise ValueError
             except (TypeError,ValueError): raise ValueError('symbol dates must be strictly increasing ISO dates') from None
             previous=day
             values={}
             for field in ('close',*(['open'] if require_opens else []),*(['volume'] if require_volumes else [])):
-                raw=row[field].strip()
+                raw=row[column_map[field]].strip()
                 if not raw:
                     values[field]=None
                     continue
@@ -42,15 +42,20 @@ def _read(path, *, require_opens, require_volumes):
     return data
 
 
-def merge(entries, *, expected_sessions=None, require_opens=False, require_volumes=False):
+def merge(entries, *, expected_sessions=None, require_opens=False, require_volumes=False, column_map=None):
     """Return aligned rows in input symbol order; blanks remain None."""
+    if column_map is None: column_map={'date':'date','close':'close','open':'open','volume':'volume'}
+    if (not isinstance(column_map,dict) or set(column_map)!={'date','close','open','volume'} or
+            any(not isinstance(v,str) or not v or v!=v.strip() for v in column_map.values()) or
+            len(set(column_map.values()))!=len(column_map)):
+        raise ValueError('column map must provide four distinct nonempty column names')
     if len(entries)<2: raise ValueError('at least two symbol files are required')
     names=[name for name,_ in entries]
     if len(names)!=len(set(names)) or any(not isinstance(name,str) or not name or name!=name.strip() or name=='date' for name in names):
         raise ValueError('symbols must be unique, nonempty text and cannot be date')
     paths=[Path(path).resolve() for _,path in entries]
     if len(paths)!=len(set(paths)): raise ValueError('each symbol requires a different input file')
-    by_symbol={name:_read(path,require_opens=require_opens,require_volumes=require_volumes) for (name,_),path in zip(entries,paths)}
+    by_symbol={name:_read(path,require_opens=require_opens,require_volumes=require_volumes,column_map=column_map) for (name,_),path in zip(entries,paths)}
     observed={day for data in by_symbol.values() for day in data}
     if expected_sessions is None:
         days=sorted(observed)
@@ -82,6 +87,8 @@ def main():
     p.add_argument('--expected-sessions',help='optional CSV with every expected date in the supplied period')
     p.add_argument('--source',required=True,help='data provider and dataset description')
     p.add_argument('--price-basis',required=True,choices=['raw','vendor-adjusted'])
+    p.add_argument('--date-column',default='date'); p.add_argument('--close-column',default='close')
+    p.add_argument('--open-column',default='open'); p.add_argument('--volume-column',default='volume')
     p.add_argument('--output',required=True,help='wide close CSV')
     p.add_argument('--opens',help='optional wide open CSV')
     p.add_argument('--volumes',help='optional wide share-volume CSV')
@@ -95,8 +102,10 @@ def main():
         if len(outputs)!=len(set(outputs)) or any(path in inputs for path in outputs):
             raise ValueError('outputs must be distinct from one another and all inputs')
         sessions=read_sessions(args.expected_sessions) if args.expected_sessions else None
-        names,results,missing=merge(args.symbol,expected_sessions=sessions,require_opens=bool(args.opens),require_volumes=bool(args.volumes))
-        report={'source':args.source,'price_basis':args.price_basis,'symbols':names,
+        column_map={'date':args.date_column,'close':args.close_column,'open':args.open_column,'volume':args.volume_column}
+        names,results,missing=merge(args.symbol,expected_sessions=sessions,require_opens=bool(args.opens),
+                                    require_volumes=bool(args.volumes),column_map=column_map)
+        report={'source':args.source,'price_basis':args.price_basis,'column_map':column_map,'symbols':names,
                 'start':results['close'][0][0],'end':results['close'][-1][0],'dates':len(results['close']),
                 'calendar':'supplied' if sessions is not None else 'union_of_observed_dates',
                 'calendar_sha256':file_hash(args.expected_sessions) if args.expected_sessions else None,

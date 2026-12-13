@@ -45,6 +45,33 @@ class MergeCSVTests(unittest.TestCase):
             self.write(self.a,rows)
             with self.assertRaises(ValueError): merge(self.entries,require_volumes=True)
 
+    def test_custom_vendor_columns_and_declared_adjusted_basis(self):
+        for path,offset in ((self.a,0),(self.b,10)):
+            with open(path,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['Date','Open','Close','Adj Close','Volume'])
+                w.writerows([[day,10+offset,11+offset,9+offset,100] for day in self.calendar])
+        mapping={'date':'Date','open':'Open','close':'Adj Close','volume':'Volume'}
+        _,rows,_=merge(self.entries,require_opens=True,require_volumes=True,column_map=mapping)
+        self.assertEqual(rows['close'][0][1],[9,19])
+        self.assertEqual(rows['open'][0][1],[10,20])
+        for invalid in ({'date':'Date','open':'Open','close':'Date','volume':'Volume'},
+                        {'date':'Date','close':'Adj Close'},
+                        {'date':'Date','open':'Open','close':' Adj Close','volume':'Volume'}):
+            with self.assertRaises(ValueError): merge(self.entries,column_map=invalid)
+        out=os.path.join(self.tmp.name,'wide.csv'); report=os.path.join(self.tmp.name,'report.json')
+        cmd=[sys.executable,'-m','statarb.merge_csv','--symbol','0005.HK',self.a,'--symbol','0011.HK',self.b,
+             '--source','synthetic','--price-basis','vendor-adjusted','--date-column','Date',
+             '--close-column','Adj Close','--open-column','Open','--volume-column','Volume',
+             '--output',out,'--manifest',report]
+        result=subprocess.run(cmd,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        with open(report) as f: info=json.load(f)
+        self.assertEqual(info['column_map'],mapping)
+        self.assertEqual(info['price_basis'],'vendor-adjusted')
+        self.assertEqual(read_universe(out)[1][0][1],[9,19])
+        bad=cmd[:]; bad[bad.index('Adj Close')]='missing'
+        self.assertNotEqual(subprocess.run(bad,capture_output=True).returncode,0)
+
     def test_cli_outputs_manifest_and_downstream_audit(self):
         path=lambda name:os.path.join(self.tmp.name,name)
         source=path('wide.csv'); opens=path('opens.csv'); volumes=path('volumes.csv'); manifest=path('manifest.json')
