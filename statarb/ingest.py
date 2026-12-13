@@ -50,7 +50,8 @@ def read_long(path, require_metadata=False):
                                    float(row['borrow_bps']) if 'borrow_bps' in columns else None,
                                    flag('recall') if 'recall' in columns else None,
                                    float(row['volume']) if 'volume' in columns else None,
-                                   row['group'] if 'group' in columns else None)
+                                   row['group'] if 'group' in columns else None,
+                                   flag('tradable') if 'tradable' in columns else None)
                 except (TypeError,ValueError) as exc:
                     raise ValueError(f'invalid metadata on line {line}: {exc}') from exc
             records[key]=(value,meta)
@@ -84,6 +85,7 @@ def convert(days,symbols,records,allow_missing=False,require_metadata=False):
                 if m.recall is not None: item['recall']=int(m.recall)
                 if m.volume is not None: item['volume']=m.volume
                 if m.group is not None: item['group']=m.group
+                if m.tradable is not None: item['tradable']=int(m.tradable)
                 metadata.append(item)
         prices.append(price_row)
     if metadata and any(item.keys()!=metadata[0].keys() for item in metadata):

@@ -185,6 +185,8 @@ def _backtest_selected(selected, names, train, test, config, costs, metadata, sy
                                   x_borrow_bps=x.borrow_bps,y_borrow_bps=y.borrow_bps,
                                   x_recall=x.recall or False,y_recall=y.recall or False,
                                   x_volume=x.volume,y_volume=y.volume,
+                                  x_tradable=x.tradable if x.tradable is not None else True,
+                                  y_tradable=y.tradable if y.tradable is not None else True,
                                   x_open=x_open,y_open=y_open))
         return result
     return backtest(pair(test), selected['alpha'], selected['beta'],

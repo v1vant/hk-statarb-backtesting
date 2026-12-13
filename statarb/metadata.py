@@ -17,6 +17,7 @@ class SymbolDay:
     recall: bool | None = None
     volume: float | None = None
     group: str | None = None
+    tradable: bool | None = None
 
     def __post_init__(self):
         if type(self.eligible) is not bool or type(self.shortable) is not bool:
@@ -33,6 +34,8 @@ class SymbolDay:
             raise ValueError('group must be nonempty text without surrounding whitespace')
         if self.recall is not None and type(self.recall) is not bool:
             raise ValueError('recall must be a boolean or None')
+        if self.tradable is not None and type(self.tradable) is not bool:
+            raise ValueError('tradable must be a boolean or None')
 
 
 def read_metadata(path, names, observations, end_date=None):
@@ -71,7 +74,8 @@ def read_metadata(path, names, observations, end_date=None):
                                        float(row['borrow_bps']) if 'borrow_bps' in row else None,
                                        flag('recall') if 'recall' in row else None,
                                        float(row['volume']) if 'volume' in row else None,
-                                       row['group'] if 'group' in row else None)
+                                       row['group'] if 'group' in row else None,
+                                       flag('tradable') if 'tradable' in row else None)
             except (TypeError,ValueError) as exc:
                 raise ValueError(f'invalid metadata for {day}, {symbol}: {exc}') from exc
     if len(records) != len(valid_dates)*len(valid_names):

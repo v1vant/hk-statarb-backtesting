@@ -40,6 +40,8 @@ class Bar:
     y_recall: bool = False
     x_volume: float | None = None
     y_volume: float | None = None
+    x_tradable: bool = True
+    y_tradable: bool = True
 
 @dataclass(frozen=True)
 class Costs:
@@ -154,7 +156,7 @@ def validate(bars: Sequence[Bar]):
     if len(bars) < 3: raise ValueError('at least three bars required')
     if any(not b.date or not all(isfinite(v) and v > 0 for v in (b.x,b.y)) for b in bars): raise ValueError('prices must be positive and finite')
     if any(any(v is not None and (not isfinite(v) or v <= 0) for v in (b.x_open,b.y_open)) for b in bars): raise ValueError('open prices must be positive and finite')
-    if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed,b.x_recall,b.y_recall)) for b in bars): raise ValueError('entry, shortability and recall flags must be booleans')
+    if any(any(type(flag) is not bool for flag in (b.x_shortable,b.y_shortable,b.x_entry_allowed,b.y_entry_allowed,b.x_recall,b.y_recall,b.x_tradable,b.y_tradable)) for b in bars): raise ValueError('entry, shortability and recall flags must be booleans')
     if any(any(v is not None and (not isfinite(v) or v < 0) for v in (b.x_borrow_limit,b.y_borrow_limit,b.x_borrow_bps,b.y_borrow_bps)) for b in bars): raise ValueError('borrow limits and rates must be finite and nonnegative')
     if any(any(v is not None and (not isfinite(v) or v < 0) for v in (b.x_volume,b.y_volume)) for b in bars): raise ValueError('volumes must be finite and nonnegative')
     if any(any(lot is not None and (type(lot) is not int or lot <= 0) for lot in (b.x_lot,b.y_lot)) for b in bars): raise ValueError('per-bar lots must be positive integers')
@@ -327,7 +329,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 target_y = new_state*size*factor_y
                 target_x = -new_state*beta*size*factor_x
             if new_state:
-                if not b.x_entry_allowed or not b.y_entry_allowed:
+                if not b.x_tradable or not b.y_tradable:
+                    reject_reason='execution_unavailable'
+                elif not b.x_entry_allowed or not b.y_entry_allowed:
                     reject_reason='entry_ineligible'
                 elif (target_x < 0 and not b.x_shortable) or (target_y < 0 and not b.y_shortable):
                     reject_reason='short_unavailable'
@@ -364,6 +368,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                     target_x,target_y=qx,qy
                     new_state=state
             dx,dy=target_x-qx,target_y-qy
+            if (dx and not b.x_tradable) or (dy and not b.y_tradable):
+                raise ValueError(f'execution unavailable on {b.date} for required exit')
             turnover=abs(dx*fill_x)+abs(dy*fill_y)
             buy_notional,sell_notional,tax,execution_cost=costs.trade_costs(b.date,dx*fill_x,dy*fill_y)
             if costs.impact_bps_at_full_volume and (dx or dy):

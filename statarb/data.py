@@ -53,7 +53,8 @@ def read_csv(path, end_date=None):
                             x_borrow_limit=optional_borrow(r,'x_borrow_limit'),y_borrow_limit=optional_borrow(r,'y_borrow_limit'),
                             x_borrow_bps=optional_borrow(r,'x_borrow_bps'),y_borrow_bps=optional_borrow(r,'y_borrow_bps'),
                             x_recall=flag(r,'x_recall',False),y_recall=flag(r,'y_recall',False),
-                            x_volume=optional_borrow(r,'x_volume'),y_volume=optional_borrow(r,'y_volume')))
+                            x_volume=optional_borrow(r,'x_volume'),y_volume=optional_borrow(r,'y_volume'),
+                            x_tradable=flag(r,'x_tradable'),y_tradable=flag(r,'y_tradable')))
     validate(bars)
     return bars
 
