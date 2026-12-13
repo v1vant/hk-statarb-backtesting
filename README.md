@@ -415,6 +415,22 @@ For an alternative allocation, pass `--allocation inverse_volatility --volatilit
 
 Set `--max-sleeve-fraction 0.3` to allocate at most 30% of each fold's starting equity to any one pair. Weight above the cap is redistributed proportionally among uncapped pairs; if the qualifying pairs cannot absorb all capital under the cap, the remainder stays as non-interest-bearing `reserve_cash`. The daily portfolio output and fold report record the reserve, and the exposure and liquidity reports reconcile it. The cap applies to initial sleeve allocation, not subsequent marked exposure, which can change with prices and costs. The same option is available in portfolio sensitivity runs.
 
+### Nested multi-pair strategy selection
+
+`statarb.nested_portfolio` evaluates each candidate strategy on an inner portfolio validation period, chooses the best eligible candidate, then re-screens pairs using the full outer formation window and trades the next test fold. The pair screen may therefore select different pairs for validation and the outer test. Allocation, sleeve caps and screening settings are fixed for the whole run; the candidate file selects strategy parameters, not allocation rules.
+
+```bash
+python3 -m statarb.nested_portfolio --csv /tmp/universe.csv \
+  --candidates examples/nested_candidates.json --objective total_return \
+  --formation 200 --validation 63 --test-size 63 --min-trades 1 \
+  --screen-method distance --max-distance 0.01 --max-pairs 2 \
+  --allocation inverse_volatility --max-sleeve-fraction 0.4 \
+  --output /tmp/nested-portfolio.csv --pair-daily /tmp/nested-sleeves.csv \
+  --trades /tmp/nested-trades.csv --report /tmp/nested-portfolio.json
+```
+
+The report records each candidate's validation score, trade count and screened pairs, and the selected strategy, screened pairs and results for each outer fold. If no candidate qualifies, that fold remains in cash. Fold capital carries forward, positions are closed at each fold boundary, and one or two trailing bars are left untested. Portfolio exposure and liquidity commands above accept these outputs. Cointegration, point-in-time metadata, open fills and symbol-specific costs are also supported; see `--help`. Nested selection does not eliminate selection bias from trying multiple configurations or inspecting outer results repeatedly: keep a separate final holdout.
+
 Isolated sleeves are a simplifying assumption: unused capital is not reallocated during a fold, positions are not netted across sleeves, and shared margin, cash financing, portfolio-level risk limits and cross-subsidy are not modeled. Insolvency in any sleeve stops the run even if other sleeves have positive equity. Disjoint symbols do not guarantee independent risk. Select the universe, thresholds, allocation rule and parameters before testing a separate holdout.
 
 ### Optional execution constraints
