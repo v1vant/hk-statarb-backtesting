@@ -45,6 +45,27 @@ class DataAuditTests(unittest.TestCase):
         self.assertEqual(actions['symbols'][self.names[0]]['large_return_count'],0)
         self.assertTrue(actions['uses_action_metadata'])
 
+    def test_zero_volume_runs_and_price_changes_respect_gaps(self):
+        data=[('2024-01-01',[10,20]),('2024-01-02',[11,20]),('2024-01-03',[None,20]),
+              ('2024-01-05',[12,20]),('2024-01-06',[6,20]),('2024-01-07',[7,20])]
+        metadata={(day,name):SymbolDay(True,True,1,0,1,volume=100) for day,_ in data for name in self.names}
+        for day in ('2024-01-02','2024-01-03','2024-01-05','2024-01-06'):
+            metadata[(day,self.names[0])]=SymbolDay(True,True,1,0,2 if day=='2024-01-06' else 1,volume=0)
+        result=audit(self.names,data,metadata=metadata,expected_sessions=[
+            '2024-01-01','2024-01-02','2024-01-03','2024-01-04','2024-01-05','2024-01-06','2024-01-07'])
+        runs=[f for f in result['flags'] if f['type']=='zero_volume_run']
+        self.assertEqual([(f['start'],f['end'],f['length']) for f in runs],
+                         [('2024-01-02','2024-01-03',2),('2024-01-05','2024-01-06',2)])
+        changes=[f for f in result['flags'] if f['type']=='price_change_zero_volume']
+        self.assertEqual([f['date'] for f in changes],['2024-01-02','2024-01-06'])
+        self.assertEqual(changes[1]['split'],2)
+        self.assertEqual(result['symbols'][self.names[0]]['zero_volume_bars'],4)
+        self.assertEqual(result['symbols'][self.names[0]]['volume_observations'],6)
+        self.assertEqual(result['symbols'][self.names[1]]['zero_volume_bars'],0)
+        without_volume=audit(self.names,data)
+        self.assertIsNone(without_volume['symbols'][self.names[0]]['zero_volume_bars'])
+        self.assertFalse(any('volume' in f['type'] for f in without_volume['flags']))
+
     def test_rejects_invalid_inputs_and_all_missing_date(self):
         changed=[(d,list(v)) for d,v in self.data]; changed[3][1][:]=[None,None]
         result=audit(self.names,changed)
@@ -53,6 +74,25 @@ class DataAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError): audit(self.names,self.data,**kwargs)
         changed[2][1][0]=float('nan')
         with self.assertRaises(ValueError): audit(self.names,changed)
+
+    def test_cli_uses_metadata_volumes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=os.path.join(directory,'data.csv'); metadata=os.path.join(directory,'metadata.csv')
+            with open(source,'w',newline='') as f:
+                writer=csv.writer(f); writer.writerow(['date','A','B'])
+                writer.writerows([['2024-01-01',10,20],['2024-01-02',11,20],['2024-01-03',11,20]])
+            with open(metadata,'w',newline='') as f:
+                writer=csv.writer(f); writer.writerow(['date','symbol','eligible','shortable','lot','dividend','split','volume'])
+                for day in ('2024-01-01','2024-01-02','2024-01-03'):
+                    for symbol in ('A','B'):
+                        writer.writerow([day,symbol,1,1,1,0,1,0 if day=='2024-01-02' and symbol=='A' else 100])
+            proc=subprocess.run([sys.executable,'-m','statarb.audit','--csv',source,'--metadata',metadata],
+                                capture_output=True,text=True)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            report=json.loads(proc.stdout)
+            self.assertEqual(report['symbols']['A']['zero_volume_bars'],1)
+            self.assertTrue(any(f['type']=='price_change_zero_volume' for f in report['flags']))
+            self.assertEqual(len(report['metadata_sha256']),64)
 
     def test_cli_json_and_guard(self):
         with tempfile.TemporaryDirectory() as directory:

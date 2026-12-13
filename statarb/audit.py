@@ -30,7 +30,7 @@ def read_sessions(path):
 
 
 def audit(names, observations, *, metadata=None, expected_sessions=None, stale_bars=5, return_threshold=.25, pair=None):
-    """Report missing runs, exact stale runs, price jumps and session mismatches.
+    """Report missing and stale prices, zero volumes, price jumps and session mismatches.
 
     Returns compare consecutive *observed rows*, never bridge a missing cell,
     and use provided split/dividend factors if metadata is present.
@@ -72,12 +72,16 @@ def audit(names, observations, *, metadata=None, expected_sessions=None, stale_b
         missing_start=None; missing_len=0; missing_end=None
         stale_start=None; stale_len=0; stale_end=None; previous=None
         valid=0; max_change=None; jumps=0
+        zero_start=None; zero_end=None; zero_len=0; zero_count=0; volumes_observed=0
         def flush_missing():
             if missing_len:
                 flags.append({'type':'missing_run','symbol':name,'start':missing_start,'end':missing_end,'length':missing_len})
         def flush_stale():
             if stale_len>=stale_bars:
                 flags.append({'type':'identical_close_run','symbol':name,'start':stale_start,'end':stale_end,'length':stale_len})
+        def flush_zero_volume():
+            if zero_len:
+                flags.append({'type':'zero_volume_run','symbol':name,'start':zero_start,'end':zero_end,'length':zero_len})
         previous_day=None
         for day,values in observations:
             if previous_day is not None and session_index is not None:
@@ -85,8 +89,23 @@ def audit(names, observations, *, metadata=None, expected_sessions=None, stale_b
                 if old is None or new is None or new-old != 1:
                     flush_missing(); missing_start=None; missing_len=0; missing_end=None
                     flush_stale(); stale_start=None; stale_len=0; stale_end=None; previous=None
+                    flush_zero_volume(); zero_start=None; zero_len=0; zero_end=None
             previous_day=day
             current=values[idx]
+            meta=metadata[(day,name)] if metadata is not None else None
+            volume=meta.volume if meta is not None else None
+            if volume is not None:
+                volumes_observed+=1
+            if volume == 0:
+                zero_count+=1
+                if not zero_len: zero_start=day
+                zero_len+=1; zero_end=day
+                if current is not None and previous is not None and current!=previous:
+                    flags.append({'type':'price_change_zero_volume','symbol':name,'date':day,
+                                  'previous_close':previous,'close':current,
+                                  'split':meta.split,'dividend':meta.dividend})
+            else:
+                flush_zero_volume(); zero_start=None; zero_len=0; zero_end=None
             if current is None:
                 if not missing_len: missing_start=day
                 missing_len+=1; missing_end=day
@@ -110,10 +129,12 @@ def audit(names, observations, *, metadata=None, expected_sessions=None, stale_b
             else:
                 flush_stale(); stale_start=day; stale_end=day; stale_len=1
             previous=current
-        flush_missing(); flush_stale()
+        flush_missing(); flush_stale(); flush_zero_volume()
         summary[name]={'observed':valid,'missing':len(observations)-valid,
                        'coverage':valid/len(observations),'large_return_count':jumps,
-                       'max_abs_one_bar_return':max_change}
+                       'max_abs_one_bar_return':max_change,
+                       'volume_observations':volumes_observed,
+                       'zero_volume_bars':zero_count if volumes_observed else None}
     all_missing=[day for day,values in observations if all(value is None for value in values)]
     for day in all_missing: flags.append({'type':'all_prices_missing','date':day})
     missing_sessions=[]; unexpected_sessions=[]
