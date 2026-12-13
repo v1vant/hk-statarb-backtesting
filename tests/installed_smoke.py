@@ -1,0 +1,83 @@
+"""Smoke-test the installed distribution outside the source checkout.
+
+Called explicitly after installation by CI; intentionally not a unittest module.
+All inputs are synthetic and no network is used.
+"""
+import csv
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def main():
+    with tempfile.TemporaryDirectory() as directory:
+        root=Path(directory)
+        def path(name): return str(root/name)
+        def run(module,*args):
+            result=subprocess.run([sys.executable,'-I','-m',module,*args],cwd=directory,
+                                  capture_output=True,text=True)
+            if result.returncode:
+                raise RuntimeError(f'{module} failed ({result.returncode}):\n{result.stderr}')
+            return result.stdout
+        located=subprocess.run([sys.executable,'-I','-c','import statarb; print(statarb.__file__)'],
+                               cwd=directory,capture_output=True,text=True)
+        if located.returncode: raise RuntimeError(located.stderr)
+        installed_path=Path(located.stdout.strip()).resolve()
+        checkout=Path(__file__).resolve().parents[1]
+        if installed_path.is_relative_to(checkout):
+            raise RuntimeError('smoke test requires a non-editable installation outside the checkout')
+        modules=['statarb','statarb.audit','statarb.benchmark','statarb.bootstrap',
+                 'statarb.diagnostics','statarb.drawdowns','statarb.exposure','statarb.hk_fee_estimate',
+                 'statarb.ingest','statarb.liquidity','statarb.market_exposure','statarb.nested',
+                 'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
+                 'statarb.portfolio','statarb.portfolio_exposure','statarb.portfolio_liquidity',
+                 'statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.trades',
+                 'statarb.universe','statarb.universe_sensitivity']
+        for module in modules: run(module,'--help')
+        generator='''import csv, sys
+from datetime import date, timedelta
+from statarb.data import synthetic
+first, second=synthetic(130,42),synthetic(130,8)
+origin=date.fromisoformat(first[0].date)
+with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as v:
+    prices, volumes=csv.writer(p),csv.writer(v)
+    prices.writerow(['date','X','Y','Z','W']); volumes.writerow(['date','X','Y','Z','W'])
+    for a,b in zip(first,second):
+        day=(date(2024,1,1)+(date.fromisoformat(a.date)-origin)).isoformat()
+        prices.writerow([day,a.x,a.y,b.x,b.y]); volumes.writerow([day,100000,100000,100000,100000])
+'''
+        generated=subprocess.run([sys.executable,'-I','-c',generator,path('wide.csv'),path('volumes.csv')],
+                                 cwd=directory,capture_output=True,text=True)
+        if generated.returncode: raise RuntimeError(generated.stderr)
+        with open(path('candidates.json'),'w',encoding='utf-8') as f:
+            json.dump([{'id':'ratio','strategy':'ratio','signal_mode':'reversion',
+                        'lookback':10,'entry':1.2,'exit':.3}],f)
+        with open(path('classes.csv'),'w',newline='',encoding='utf-8') as f:
+            writer=csv.writer(f); writer.writerow(['symbol','effective_date','stamp_eligible'])
+            writer.writerows([[s,'2023-01-01',1] for s in ('X','Y','Z','W')])
+        run('statarb.audit','--csv',path('wide.csv'),'--output',path('audit.json'))
+        run('statarb.nested_portfolio','--csv',path('wide.csv'),'--candidates',path('candidates.json'),
+            '--formation','80','--validation','20','--test-size','25','--objective','total_return',
+            '--min-trades','0','--screen-method','distance','--max-distance','1','--max-pairs','2',
+            '--pair-selection','max_cardinality','--output',path('daily.csv'),
+            '--pair-daily',path('sleeves.csv'),'--report',path('portfolio.json'),'--trades',path('trades.csv'))
+        run('statarb.portfolio_exposure','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
+            '--selection-report',path('portfolio.json'),'--output',path('exposure.json'))
+        run('statarb.portfolio_liquidity','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
+            '--selection-report',path('portfolio.json'),'--symbol-volumes',path('volumes.csv'),
+            '--output',path('liquidity.json'))
+        run('statarb.order_export','--csv',path('sleeves.csv'),'--classifications',path('classes.csv'),
+            '--output',path('orders.csv'))
+        run('statarb.hk_fee_estimate','--csv',path('orders.csv'),'--output',path('fees.json'))
+        run('statarb.drawdowns','--csv',path('daily.csv'),'--initial-equity','1000000','--output',path('drawdowns.json'))
+        with open(path('portfolio.json'),encoding='utf-8') as f: report=json.load(f)
+        with open(path('fees.json'),encoding='utf-8') as f: fees=json.load(f)
+        if len(report['folds'])!=2 or fees['transactions']<=0:
+            raise RuntimeError('installed pipeline did not produce expected folds and transactions')
+        print(f"Installed-package smoke: {len(modules)} command help screens, {len(report['folds'])} folds, {fees['transactions']} simulated leg transactions")
+
+
+if __name__=='__main__': main()

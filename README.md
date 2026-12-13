@@ -34,7 +34,7 @@ A dependency-free integration check exercises import, split handling, symbol-spe
 python3 -m unittest discover -s tests -p test_research_pipeline.py -v
 ```
 
-The test uses synthetic data and checks accounting and date alignment; it does not validate a real venue, broker or data source.
+The test uses synthetic data and checks accounting and date alignment; it does not validate a real venue, broker or data source. After a non-editable installation (`python -m pip install .`), run `python tests/installed_smoke.py` to exercise the installed command modules and a synthetic nested-portfolio, exposure, liquidity and fee-analysis pipeline from an isolated temporary directory. This catches missing package modules and reliance on the checkout; it is not a live-market execution test.
 
 The default dataset is **synthetic**, generated locally with a fixed seed. Its opens equal the preceding close, so it does not model opening gaps. The program prints formation and test dates, fitted parameters and performance statistics; the output CSV contains daily raw prices, equity, cash, positions, signals, turnover and costs. No external packages or data downloads are needed.
 
