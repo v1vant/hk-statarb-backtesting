@@ -21,6 +21,29 @@ def _close(a,b):
     return math.isclose(a,b,rel_tol=1e-9,abs_tol=1e-6)
 
 
+
+def summarize_pairs(records, initial_equity):
+    """Aggregate the same ordered pair's sleeve outcomes across folds."""
+    by_pair=defaultdict(list)
+    for record in records: by_pair[(record['x'],record['y'])].append(record)
+    summaries=[]
+    for (x,y),items in by_pair.items():
+        pnl=math.fsum(item['net_pnl'] for item in items)
+        def component(field):
+            values=[item[field] for item in items]
+            return math.fsum(values) if all(value is not None for value in values) else None
+        summaries.append({'x':x,'y':y,'selections':len(items),
+                          'first_test_date':min(item['start'] for item in items),
+                          'last_test_date':max(item['end'] for item in items),
+                          'traded_sleeves':sum(item['closed_trades']>0 for item in items),
+                          'closed_trades':sum(item['closed_trades'] for item in items),
+                          'positive_sleeves':sum(item['net_pnl']>0 for item in items),
+                          'negative_sleeves':sum(item['net_pnl']<0 for item in items),
+                          'net_pnl':pnl,'contribution_to_initial_equity':pnl/initial_equity,
+                          'fees':component('fees'),'borrow':component('borrow'),
+                          'dividends':component('dividends'),'dividend_withholding':component('dividend_withholding')})
+    return sorted(summaries,key=lambda item:(-item['net_pnl'],item['x'],item['y']))
+
 def portfolio_attribution(portfolio_path, pair_path, selection_report):
     """Attribute dollar P&L to isolated flat-at-boundary sleeves and reconcile."""
     checked=portfolio_exposure(portfolio_path,pair_path,selection_report)
@@ -82,7 +105,8 @@ def portfolio_attribution(portfolio_path, pair_path, selection_report):
     if not _close(math.fsum(part['net_pnl'] for part in records),total):
         raise ValueError('sleeve P&L does not reconcile across folds')
     return {'start':checked['start'],'end':checked['end'],'initial_equity':initial,'ending_equity':previous_end,
-            'net_pnl':total,'total_return':total/initial,'folds':fold_records,'sleeves':records}
+            'net_pnl':total,'total_return':total/initial,'folds':fold_records,'sleeves':records,
+            'pair_summary':summarize_pairs(records,initial)}
 
 
 def main():
@@ -92,10 +116,11 @@ def main():
     p.add_argument('--selection-report',required=True,help='portfolio fold JSON report')
     p.add_argument('--output',required=True,help='JSON attribution report')
     p.add_argument('--sleeves',help='optional per-sleeve CSV')
+    p.add_argument('--pair-summary',help='optional aggregate ordered-pair CSV')
     args=p.parse_args()
     try:
         inputs=[Path(path).resolve() for path in (args.portfolio,args.pair_daily,args.selection_report)]
-        outputs=[Path(path).resolve() for path in (args.output,args.sleeves) if path]
+        outputs=[Path(path).resolve() for path in (args.output,args.sleeves,args.pair_summary) if path]
         if len(outputs)!=len(set(outputs)) or any(path in inputs for path in outputs):
             raise ValueError('outputs must be distinct from one another and inputs')
         with open(args.selection_report,encoding='utf-8') as f: selection=json.load(f)
@@ -109,9 +134,15 @@ def main():
                     'closed_trades','fees','borrow','dividends','dividend_withholding']
             with open(args.sleeves,'w',newline='',encoding='utf-8') as f:
                 writer=csv.DictWriter(f,fieldnames=fields); writer.writeheader(); writer.writerows(report['sleeves'])
+        if args.pair_summary:
+            fields=['x','y','selections','first_test_date','last_test_date','traded_sleeves','closed_trades',
+                    'positive_sleeves','negative_sleeves','net_pnl','contribution_to_initial_equity',
+                    'fees','borrow','dividends','dividend_withholding']
+            with open(args.pair_summary,'w',newline='',encoding='utf-8') as f:
+                writer=csv.DictWriter(f,fieldnames=fields); writer.writeheader(); writer.writerows(report['pair_summary'])
         with open(args.output,'w',encoding='utf-8') as f: f.write(encoded+'\n')
     except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as exc: p.error(str(exc))
-    print(json.dumps({key:value for key,value in report.items() if key not in ('folds','sleeves')},indent=2))
+    print(json.dumps({key:value for key,value in report.items() if key not in ('folds','sleeves','pair_summary')},indent=2))
 
 
 if __name__=='__main__': main()

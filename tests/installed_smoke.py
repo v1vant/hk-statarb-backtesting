@@ -104,7 +104,8 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
         run('statarb.stress','--exposure',path('exposure.json'),'--group-scenarios',path('group-scenarios.csv'),
             '--output',path('group-stress.json'))
         run('statarb.attribution','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
-            '--selection-report',path('portfolio.json'),'--output',path('attribution.json'))
+            '--selection-report',path('portfolio.json'),'--output',path('attribution.json'),
+            '--pair-summary',path('pair-summary.csv'))
         run('statarb.portfolio_liquidity','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
             '--selection-report',path('portfolio.json'),'--symbol-volumes',path('volumes.csv'),
             '--output',path('liquidity.json'))

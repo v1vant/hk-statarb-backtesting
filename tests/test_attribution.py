@@ -9,7 +9,7 @@ from copy import deepcopy
 from unittest.mock import patch
 from statarb import Config, Costs
 from statarb.core import flat_rows
-from statarb.attribution import portfolio_attribution
+from statarb.attribution import portfolio_attribution, summarize_pairs
 from statarb.data import synthetic
 from statarb.metadata import SymbolDay
 from statarb.portfolio import walk_forward_portfolio
@@ -25,6 +25,7 @@ class AttributionTests(unittest.TestCase):
         candidates=[dict(x='X',y='Y',alpha=10,beta=1.2,distance=.001,status='ok'),
                     dict(x='Z',y='W',alpha=10,beta=1.2,distance=.002,status='ok')]
         cfg=Config(lookback=10,entry=1.2,exit=.3,initial_cash=10000)
+        self.names,self.data,self.metadata,self.candidates,self.cfg=names,data,metadata,candidates,cfg
         with patch('statarb.universe.distance_screen',side_effect=[candidates,[]]):
             self.daily,self.pairs,self.folds,_=walk_forward_portfolio(names,data,80,25,cfg,Costs(3,10,5,300),
                 metadata=metadata,screen_method='distance',max_distance=1,max_sleeve_fraction=.3)
@@ -58,8 +59,39 @@ class AttributionTests(unittest.TestCase):
             writer=csv.DictWriter(f,fieldnames=[*flat_rows(['2000-01-01'],1)[0], 'fold','pair_id','x','y']); writer.writeheader()
         result=portfolio_attribution(portfolio,pairs,{'folds':folds})
         self.assertEqual(result['sleeves'],[])
+        self.assertEqual(result['pair_summary'],[])
         self.assertEqual(result['total_return'],0)
         self.assertEqual(result['folds'][0]['reserve_cash'],1000000)
+
+    def test_repeated_pairs_aggregate_across_folds(self):
+        with patch('statarb.universe.distance_screen',return_value=self.candidates):
+            daily,pairs,folds,_=walk_forward_portfolio(self.names,self.data,80,25,self.cfg,Costs(3,10,5,300),
+                metadata=self.metadata,screen_method='distance',max_distance=1,max_sleeve_fraction=.3)
+        for path,rows in ((self.portfolio,daily),(self.pair_path,pairs)):
+            with open(path,'w',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=rows[0]); w.writeheader(); w.writerows(rows)
+        result=portfolio_attribution(self.portfolio,self.pair_path,{'folds':folds})
+        self.assertEqual(len(result['sleeves']),4)
+        self.assertEqual(len(result['pair_summary']),2)
+        self.assertTrue(all(pair['selections']==2 for pair in result['pair_summary']))
+        for pair in result['pair_summary']:
+            sleeves=[r for r in result['sleeves'] if (r['x'],r['y'])==(pair['x'],pair['y'])]
+            self.assertAlmostEqual(pair['net_pnl'],sum(r['net_pnl'] for r in sleeves))
+            self.assertEqual(pair['closed_trades'],sum(r['closed_trades'] for r in sleeves))
+            self.assertAlmostEqual(pair['fees'],sum(r['fees'] for r in sleeves))
+        self.assertAlmostEqual(sum(p['contribution_to_initial_equity'] for p in result['pair_summary']),result['total_return'])
+
+    def test_ordered_pairs_and_unknown_components(self):
+        template={'start':'2024-01-01','end':'2024-01-03','closed_trades':1,'fees':1.,'borrow':2.,
+                  'dividends':3.,'dividend_withholding':None}
+        records=[dict(template,x='X',y='Y',net_pnl=10),dict(template,x='X',y='Y',net_pnl=-4),
+                 dict(template,x='Y',y='X',net_pnl=1)]
+        summary=summarize_pairs(records,100)
+        self.assertEqual([(p['x'],p['y']) for p in summary],[('X','Y'),('Y','X')])
+        self.assertEqual(summary[0]['net_pnl'],6)
+        self.assertEqual((summary[0]['positive_sleeves'],summary[0]['negative_sleeves']),(1,1))
+        self.assertIsNone(summary[0]['dividend_withholding'])
+        self.assertAlmostEqual(summary[0]['contribution_to_initial_equity'],.06)
 
     def test_rejects_corrupted_allocations_and_carry(self):
         changed=deepcopy(self.report); changed['folds'][0]['selected_pairs'][0]['initial_cash']+=100
@@ -73,15 +105,17 @@ class AttributionTests(unittest.TestCase):
             portfolio_attribution(self.portfolio,self.pair_path,changed)
 
     def test_cli_outputs_and_guard(self):
-        selection=self.path('selection.json'); output=self.path('attribution.json'); sleeves=self.path('sleeves.csv')
+        selection=self.path('selection.json'); output=self.path('attribution.json'); sleeves=self.path('sleeves.csv'); pairs=self.path('pairs-summary.csv')
         with open(selection,'w') as f: json.dump(self.report,f)
         cmd=[sys.executable,'-m','statarb.attribution','--portfolio',self.portfolio,'--pair-daily',self.pair_path,
-             '--selection-report',selection,'--output',output,'--sleeves',sleeves]
+             '--selection-report',selection,'--output',output,'--sleeves',sleeves,'--pair-summary',pairs]
         result=subprocess.run(cmd,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         with open(output) as f: info=json.load(f)
         with open(sleeves,newline='') as f: details=list(csv.DictReader(f))
         self.assertEqual(len(details),2)
+        with open(pairs,newline='') as f: pair_rows=list(csv.DictReader(f))
+        self.assertEqual(len(pair_rows),2)
         self.assertEqual(len(info['selection_report_sha256']),64)
         self.assertAlmostEqual(sum(float(r['net_pnl']) for r in details),info['net_pnl'])
         self.assertNotEqual(subprocess.run(cmd[:-1]+[selection],capture_output=True).returncode,0)
