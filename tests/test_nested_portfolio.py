@@ -123,7 +123,7 @@ class NestedPortfolioTests(unittest.TestCase):
             cmd = [sys.executable, '-m', 'statarb.nested_portfolio', '--csv', source, '--candidates', candidates,
                    '--formation', '80', '--validation', '20', '--test-size', '25', '--objective', 'total_return',
                    '--min-trades', '0', '--screen-method', 'distance', '--max-distance', '1', '--max-pairs', '2',
-                   '--allocation', 'inverse_volatility', '--max-sleeve-fraction', '.3',
+                   '--allocation', 'inverse_volatility', '--max-sleeve-fraction', '.3', '--pair-selection', 'max_cardinality',
                    '--max-validation-drawdown', '1', '--output', output,
                    '--pair-daily', pairs, '--report', report, '--trades', trades]
             result = subprocess.run(cmd, capture_output=True, text=True)
@@ -133,6 +133,7 @@ class NestedPortfolioTests(unittest.TestCase):
             with open(trades, newline='') as f: ledger = list(csv.DictReader(f))
             self.assertEqual(len(info['folds']), 2)
             self.assertEqual(info['max_validation_drawdown'], 1)
+            self.assertEqual(info['pair_selection'], 'max_cardinality')
             self.assertTrue(all(len(f['selected_pairs']) == 2 for f in info['folds']))
             self.assertAlmostEqual(sum(float(t['net_pnl']) for t in ledger), float(daily[-1]['equity']) - 1_000_000, places=6)
             volumes = os.path.join(d, 'volumes.csv')

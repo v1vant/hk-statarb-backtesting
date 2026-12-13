@@ -6,6 +6,7 @@ import json
 import math
 from dataclasses import asdict, replace
 from itertools import groupby
+from functools import lru_cache
 from pathlib import Path
 from statistics import stdev
 from .bootstrap import file_hash
@@ -78,11 +79,54 @@ def capped_weights(weights, cap):
     return result
 
 
+
+def select_disjoint_pairs(candidates, max_pairs, method='greedy'):
+    """Select ranked pairs; exact mode maximizes count, then minimizes rank sum.
+
+    The candidates must already be in deterministic best-to-worst screen order.
+    Exact ties use the lexicographically smallest sorted tuple of candidate ranks.
+    """
+    if method not in ('greedy','max_cardinality'):
+        raise ValueError('pair_selection must be greedy or max_cardinality')
+    if type(max_pairs) is not int or max_pairs < 1:
+        raise ValueError('max_pairs must be a positive integer')
+    if method == 'greedy' or max_pairs == 1:
+        selected=[]; used=set()
+        for candidate in candidates:
+            legs={candidate['x'],candidate['y']}
+            if used.isdisjoint(legs):
+                selected.append(candidate); used.update(legs)
+                if len(selected)==max_pairs: break
+        return selected
+    symbols=list(dict.fromkeys(name for c in candidates for name in (c['x'],c['y'])))
+    if len(symbols)>18:
+        raise ValueError('max_cardinality pair selection supports at most 18 candidate symbols')
+    indices={name:i for i,name in enumerate(symbols)}
+    adjacency=[[] for _ in symbols]
+    for rank,candidate in enumerate(candidates):
+        x,y=indices[candidate['x']],indices[candidate['y']]
+        adjacency[x].append((y,rank)); adjacency[y].append((x,rank))
+    def better(a,b):
+        return (-len(a),sum(a),a) < (-len(b),sum(b),b)
+    @lru_cache(maxsize=None)
+    def solve(mask,slots):
+        if not mask or not slots: return ()
+        first=mask & -mask; index=first.bit_length()-1
+        remaining=mask ^ first
+        best=solve(remaining,slots)
+        for other,rank in adjacency[index]:
+            bit=1 << other
+            if remaining & bit:
+                proposal=tuple(sorted((rank,*solve(remaining ^ bit,slots-1))))
+                if better(proposal,best): best=proposal
+        return best
+    return [candidates[rank] for rank in solve((1 << len(symbols))-1,max_pairs)]
+
 def walk_forward_portfolio(names, observations, formation, test_size, config, costs, *, max_pairs=2,
                            max_q=.05, metadata=None, allow_missing=False, symbol_fees=None,
                            open_observations=None, fdr_method='bh', screen_method='cointegration',
-                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, max_sleeve_fraction=None, _screen_cache=None):
-    """Select disjoint pairs greedily; allocate independent sleeves per fold.
+                           max_distance=.01, allocation_method='equal', volatility_floor=.0001, same_group=False, min_avg_turnover=0.0, max_sleeve_fraction=None, pair_selection='greedy', _screen_cache=None):
+    """Select disjoint pairs and allocate independent sleeves per fold.
 
     Returns portfolio daily rows, pair daily rows, fold reports and tail count.
     Each sleeve starts flat and closes on its fold's final selected fill. An
@@ -90,6 +134,8 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
     """
     if type(max_pairs) is not int or max_pairs<1:
         raise ValueError('max_pairs must be a positive integer')
+    if pair_selection not in ('greedy','max_cardinality'):
+        raise ValueError('pair_selection must be greedy or max_cardinality')
     if max_sleeve_fraction is not None and (isinstance(max_sleeve_fraction,bool) or not isinstance(max_sleeve_fraction,(int,float)) or not math.isfinite(max_sleeve_fraction) or not 0<max_sleeve_fraction<=1):
         raise ValueError('max_sleeve_fraction must be finite and in (0, 1]')
     if allocation_method not in ('equal','inverse_volatility'):
@@ -105,12 +151,7 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
         train=observations[start-formation:start]; test=observations[start:end]
         included,excluded,candidates,eligible,turnovers=_screen_formation(names,train,metadata,screen_method,
                                                                 fdr_method,max_q,max_distance,_screen_cache=_screen_cache,same_group=same_group,min_avg_turnover=min_avg_turnover)
-        selected=[]; used=set()
-        for candidate in eligible:
-            legs={candidate['x'],candidate['y']}
-            if used.isdisjoint(legs):
-                selected.append(candidate); used.update(legs)
-                if len(selected)==max_pairs: break
+        selected=select_disjoint_pairs(eligible,max_pairs,pair_selection)
         fold_id=len(folds)+1
         sleeves=[]; pair_reports=[]
         if selected:
@@ -181,6 +222,7 @@ def main():
     p.add_argument('--max-pairs',type=int,default=2)
     p.add_argument('--max-sleeve-fraction',type=float,help='maximum starting equity fraction allocated to any pair')
     p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal')
+    p.add_argument('--pair-selection',choices=['greedy','max_cardinality'],default='greedy')
     p.add_argument('--volatility-floor',type=float,default=.0001,help='minimum formation volatility per bar for weighting')
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh')
@@ -230,14 +272,14 @@ def main():
                          symbol_fees=symbol_fees,open_observations=opens,fdr_method=args.fdr_method,
                          screen_method=args.screen_method,max_distance=args.max_distance,
                          allocation_method=args.allocation,volatility_floor=args.volatility_floor,same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,
-                         max_sleeve_fraction=args.max_sleeve_fraction)
+                         max_sleeve_fraction=args.max_sleeve_fraction,pair_selection=args.pair_selection)
         report={'input_sha256':file_hash(args.csv),'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
                 'fee_schedule_sha256':file_hash(args.fee_schedule) if args.fee_schedule else None,
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation_bars':args.formation,'test_size':args.test_size,'max_pairs':args.max_pairs,
-                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,
+                'pair_selection':args.pair_selection,'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,'same_group':args.same_group,'min_avg_turnover':args.min_avg_turnover,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,

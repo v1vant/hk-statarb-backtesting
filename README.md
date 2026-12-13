@@ -402,6 +402,8 @@ python3 -m statarb.portfolio --csv /tmp/universe.csv --screen-method distance \
 
 The runner screens the whole eligible formation universe, ranks qualifying pairs by the chosen distance or adjusted cointegration p-value, then greedily accepts pairs whose symbols have not already been selected. Exact score ties follow input column order. This greedy selection is not a globally optimal matching algorithm. By default, each chosen pair receives the same fraction of the fold's starting equity in an isolated sleeve; it trades independently, starts flat, and liquidates on the fold's final fill. Sleeve equity is summed each day and carried to the next fold. A fold with no qualifying pairs stays in cash; a one- or two-bar terminal tail is reported as untested.
 
+For a small candidate universe, `--pair-selection max_cardinality` instead finds the largest set of disjoint qualifying pairs up to `--max-pairs`. Among sets of equal size it minimizes the sum of their zero-based screen ranks; any remaining tie is resolved by the lexicographically earliest ranked set. This can trade a lower-ranked pair instead of the best individual pair to fill more sleeves. It uses only the formation screen and supports at most 18 symbols appearing in qualifying candidate pairs when selecting more than one pair; it fails explicitly above that bound. The default remains `greedy`. The nested portfolio and portfolio sensitivity commands accept the same option and record it in their reports. Neither matching rule establishes diversification or profitability.
+
 The portfolio daily CSV contains aggregate equity, cash, costs and open-pair count and can be used with the bootstrap and market-exposure reports. To reconcile the sleeves and inspect marked gross, net and per-symbol exposures, run:
 
 ```bash
@@ -428,7 +430,7 @@ Set `--max-sleeve-fraction 0.3` to allocate at most 30% of each fold's starting 
 
 ### Nested multi-pair strategy selection
 
-`statarb.nested_portfolio` evaluates each candidate strategy on an inner portfolio validation period, chooses the best eligible candidate, then re-screens pairs using the full outer formation window and trades the next test fold. The pair screen may therefore select different pairs for validation and the outer test. Allocation, sleeve caps and screening settings are fixed for the whole run; the candidate file selects strategy parameters, not allocation rules.
+`statarb.nested_portfolio` evaluates each candidate strategy on an inner portfolio validation period, chooses the best eligible candidate, then re-screens pairs using the full outer formation window and trades the next test fold. The pair screen may therefore select different pairs for validation and the outer test. Allocation, pair selection, sleeve caps and screening settings are fixed for the whole run; the candidate file selects strategy parameters, not allocation rules.
 
 ```bash
 python3 -m statarb.nested_portfolio --csv /tmp/universe.csv \

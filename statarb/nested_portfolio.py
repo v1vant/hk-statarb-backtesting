@@ -21,7 +21,7 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
                      allow_missing=False, symbol_fees=None, open_observations=None,
                      fdr_method='bh', screen_method='cointegration', max_distance=.01,
                      same_group=False, min_avg_turnover=0., allocation_method='equal',
-                     volatility_floor=.0001, max_sleeve_fraction=None):
+                     volatility_floor=.0001, max_sleeve_fraction=None, pair_selection='greedy'):
     """Select a strategy on inner portfolio validation, then re-screen the outer portfolio."""
     candidates=prepare_candidates(specs,base)
     if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
@@ -49,7 +49,7 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
                     metadata=subset,allow_missing=allow_missing,symbol_fees=symbol_fees,open_observations=opens,
                     fdr_method=fdr_method,screen_method=screen_method,max_distance=max_distance,same_group=same_group,
                     min_avg_turnover=min_avg_turnover,allocation_method=allocation_method,volatility_floor=volatility_floor,
-                    max_sleeve_fraction=max_sleeve_fraction,_screen_cache=screen_cache)
+                    max_sleeve_fraction=max_sleeve_fraction,pair_selection=pair_selection,_screen_cache=screen_cache)
     rows=[]; pair_rows=[]; folds=[]; cash=base.initial_cash; start=formation
     while len(observations)-start>=3:
         end=min(start+test_size,len(observations)); train_start=start-formation; inner_length=formation-validation
@@ -118,6 +118,7 @@ def main():
     p.add_argument('--objective',choices=['sharpe','total_return'],required=True); p.add_argument('--min-trades',type=int,default=1)
     p.add_argument('--max-validation-drawdown',type=float,help='maximum inner-validation drawdown as a positive fraction')
     p.add_argument('--max-pairs',type=int,default=2); p.add_argument('--max-sleeve-fraction',type=float)
+    p.add_argument('--pair-selection',choices=['greedy','max_cardinality'],default='greedy')
     p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal'); p.add_argument('--volatility-floor',type=float,default=.0001)
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
     p.add_argument('--max-q',type=float,default=.05); p.add_argument('--fdr-method',choices=['bh','by'],default='bh'); p.add_argument('--max-distance',type=float,default=.01)
@@ -153,7 +154,7 @@ def main():
                     metadata=metadata,allow_missing=args.allow_missing,symbol_fees=symbol_fees,open_observations=opens,
                     fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance,
                     same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,allocation_method=args.allocation,
-                    volatility_floor=args.volatility_floor,max_sleeve_fraction=args.max_sleeve_fraction)
+                    volatility_floor=args.volatility_floor,max_sleeve_fraction=args.max_sleeve_fraction,pair_selection=args.pair_selection)
         report={'input_sha256':file_hash(args.csv),'candidates_sha256':file_hash(args.candidates),
                 'metadata_sha256':file_hash(args.metadata) if args.metadata else None,
                 'opens_sha256':file_hash(args.opens) if args.opens else None,
@@ -163,7 +164,7 @@ def main():
                 'formation_bars':args.formation,'validation':args.validation,'test_size':args.test_size,
                 'objective':args.objective,'min_trades':args.min_trades,'max_validation_drawdown':args.max_validation_drawdown,
                 'max_pairs':args.max_pairs,
-                'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,
+                'pair_selection':args.pair_selection,'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,
                 'max_distance':args.max_distance if args.screen_method=='distance' else None,

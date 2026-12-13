@@ -79,11 +79,12 @@ class PortfolioTests(unittest.TestCase):
                 w=csv.writer(f); w.writerow(['date',*self.names]); w.writerows([day,*values] for day,values in self.rows)
             cmd=[sys.executable,'-m','statarb.portfolio','--csv',source,'--formation','80','--test-size','25',
                  '--lookback','10','--entry','1.2','--screen-method','distance','--max-distance','1','--max-pairs','2',
-                 '--output',output,'--pair-daily',pairs,'--report',report,'--trades',trades]
+                 '--pair-selection','max_cardinality','--output',output,'--pair-daily',pairs,'--report',report,'--trades',trades]
             proc=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(proc.returncode,0,proc.stderr)
             with open(report) as f: info=json.load(f)
             self.assertEqual(len(info['folds']),2)
+            self.assertEqual(info['pair_selection'],'max_cardinality')
             with open(output,newline='') as f: daily=list(csv.DictReader(f))
             with open(trades,newline='') as f: ledger=list(csv.DictReader(f))
             self.assertEqual(len(daily),50)
