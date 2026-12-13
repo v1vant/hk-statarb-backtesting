@@ -38,6 +38,7 @@ class ScreenDecisionTests(unittest.TestCase):
         self.assertEqual(info[('X','Y')]['selection_status'],'selected')
         self.assertEqual(info[('X','Y')]['eligible_rank'],1)
         self.assertEqual(info[('X','Z')]['selection_status'],'not_selected')
+        self.assertEqual(info[('X','Z')]['selection_reason'],'lower_rank')
         self.assertEqual(info[('X','Z')]['eligible_rank'],2)
         self.assertEqual(info[('X','W')]['eligibility_reasons'],['invalid_hedge_ratio','screen_score_above_threshold'])
         self.assertEqual(info[('X','V')]['eligibility_reasons'],['screen_failed'])
@@ -48,9 +49,21 @@ class ScreenDecisionTests(unittest.TestCase):
         self.assertFalse(info[('Z','W')]['eligible'])
         self.assertIsNone(info[('Z','W')]['eligible_rank'])
         pinfo={(c['x'],c['y']):c for c in portfolio[0]['screen_candidates']}
+        self.assertEqual(pinfo[('X','Z')]['selection_reason'],'symbol_overlap')
+        self.assertEqual(pinfo[('X','Z')]['selection_conflicts'],[{'x':'X','y':'Y','eligible_rank':1}])
         self.assertEqual(pinfo[('Z','V')]['selection_status'],'selected')
         self.assertEqual(info[('Z','V')]['selection_status'],'not_selected')
         self.assertEqual([p['selected']['selection_status'] for p in portfolio[0]['selected_pairs']],['selected','selected'])
+
+    def test_greedy_pair_limit_explains_later_candidates(self):
+        with patch('statarb.universe.distance_screen',return_value=self.candidates):
+            _,_,folds,_=walk_forward_portfolio(self.names,self.data,80,25,self.cfg,Costs(),
+                                               max_pairs=1,**self.options)
+        decisions={(c['x'],c['y']):c for c in folds[0]['screen_candidates']}
+        self.assertEqual(decisions[('X','Z')]['selection_reason'],'pair_limit_reached')
+        self.assertEqual(decisions[('Z','V')]['selection_reason'],'pair_limit_reached')
+        self.assertEqual(decisions[('Z','V')]['selection_conflicts'],[])
+        self.assertEqual(decisions[('X','W')]['selection_reason'],'screen_ineligible')
 
     def test_cli_exposes_decisions(self):
         with tempfile.TemporaryDirectory() as d:
@@ -63,7 +76,7 @@ class ScreenDecisionTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
             with open(report) as f: info=json.load(f)
             candidates=info['folds'][0]['candidates']
-            self.assertTrue(all('eligibility_reasons' in c and 'selection_status' in c for c in candidates))
+            self.assertTrue(all('eligibility_reasons' in c and 'selection_status' in c and 'selection_reason' in c for c in candidates))
             selected=info['folds'][0]['selected']
             self.assertEqual(selected['selection_status'],'selected')
             self.assertEqual(selected['eligible_rank'],1)

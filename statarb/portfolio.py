@@ -152,7 +152,7 @@ def walk_forward_portfolio(names, observations, formation, test_size, config, co
         included,excluded,candidates,eligible,turnovers=_screen_formation(names,train,metadata,screen_method,
                                                                 fdr_method,max_q,max_distance,_screen_cache=_screen_cache,same_group=same_group,min_avg_turnover=min_avg_turnover,max_half_life=max_half_life,min_half_life=min_half_life)
         selected=select_disjoint_pairs(eligible,max_pairs,pair_selection)
-        _mark_selection(candidates,selected)
+        _mark_selection(candidates,selected,method=pair_selection,max_pairs=max_pairs)
         fold_id=len(folds)+1
         sleeves=[]; pair_reports=[]
         if selected:

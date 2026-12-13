@@ -183,12 +183,32 @@ def _screen_formation(names, train, metadata, screen_method, fdr_method, max_q, 
 
 
 
-def _mark_selection(candidates, selected):
-    """Annotate whether an eligible pair was actually selected for the fold."""
+def _mark_selection(candidates, selected, *, method='single', max_pairs=None):
+    """Explain selection with the ranks and final selected-pair conflicts."""
     chosen={(candidate['x'],candidate['y']) for candidate in selected}
     for candidate in candidates:
-        candidate['selection_status']=('ineligible' if not candidate['eligible'] else
-            'selected' if (candidate['x'],candidate['y']) in chosen else 'not_selected')
+        key=(candidate['x'],candidate['y'])
+        candidate['selection_conflicts']=[]
+        if not candidate['eligible']:
+            candidate['selection_status']='ineligible'; candidate['selection_reason']='screen_ineligible'
+        elif key in chosen:
+            candidate['selection_status']='selected'; candidate['selection_reason']='selected'
+        else:
+            candidate['selection_status']='not_selected'
+            if method=='single':
+                candidate['selection_reason']='lower_rank'
+                continue
+            prior=[pair for pair in selected if pair['eligible_rank']<candidate['eligible_rank']]
+            conflict_pool=prior if method=='greedy' else selected
+            conflicts=[pair for pair in conflict_pool if {pair['x'],pair['y']} & {candidate['x'],candidate['y']}]
+            candidate['selection_conflicts']=[{'x':pair['x'],'y':pair['y'],'eligible_rank':pair['eligible_rank']} for pair in conflicts]
+            if method=='greedy':
+                candidate['selection_reason']=('pair_limit_reached' if len(prior)>=max_pairs else
+                                               'symbol_overlap' if conflicts else 'not_selected')
+            else:
+                candidate['selection_reason']=('matching_conflict' if conflicts else
+                                               'pair_limit_reached' if len(selected)>=max_pairs else 'not_selected')
+
 
 def _backtest_selected(selected, names, train, test, config, costs, metadata, symbol_fees, opens_by_date, fold_id):
     """Backtest one selected pair, failing on missing selected-pair execution data."""

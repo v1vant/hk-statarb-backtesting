@@ -59,6 +59,9 @@ class PairSelectionTests(unittest.TestCase):
         for fold in (folds[0],nested[0],sensitivity['scenarios'][0]['folds'][0]):
             self.assertEqual([(p['selected']['x'],p['selected']['y']) for p in fold['selected_pairs']],expected)
         self.assertEqual(sensitivity['pair_selection'],'max_cardinality')
+        excluded=next(c for c in folds[0]['screen_candidates'] if (c['x'],c['y'])==('A','B'))
+        self.assertEqual(excluded['selection_reason'],'matching_conflict')
+        self.assertEqual([(c['x'],c['y']) for c in excluded['selection_conflicts']],[('A','C'),('B','D')])
 
 
 if __name__=='__main__': unittest.main()
