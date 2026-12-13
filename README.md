@@ -499,6 +499,16 @@ python3 -m statarb.portfolio_exposure --portfolio /tmp/portfolio.csv \
   --output /tmp/portfolio-exposure.json
 ```
 
+For a fold-by-fold P&L breakdown, run:
+
+```bash
+python3 -m statarb.attribution --portfolio /tmp/portfolio.csv --pair-daily /tmp/pair-sleeves.csv \
+  --selection-report /tmp/portfolio-report.json --output /tmp/attribution.json \
+  --sleeves /tmp/attribution-sleeves.csv
+```
+
+The report reconciles sleeve allocations and reserve cash, verifies capital carry between folds and compares each closed-trade ledger with the sleeve's ending equity. Each sleeve's contribution to initial portfolio equity is its net dollar P&L divided by the portfolio's initial equity; these contributions add to the total return, including when capital changes between folds. A cash reserve earns no interest in this model and therefore has zero modeled contribution. The report requires the original fold allocation data and flat sleeve boundaries. It attributes results to sleeves, not individual legs, factors or causal sources of profit.
+
 To inspect sector or other classification concentration, add `--group-metadata /data/groups.csv` to the exposure command. The file must contain `date,symbol,group` rows with an explicit group for every selected symbol on every relevant portfolio date; the complete dated metadata file can be used if it contains `group`. The report adds per-date long, short, gross and net exposures for each group, expressed as fractions of portfolio equity, plus maximum group gross and absolute net exposures. It rejects missing or duplicate classifications rather than filling them, and records the input hash. Group labels are user-supplied and can change by date; they must be appropriate to the historical observation. These are marked notional exposures, not beta-adjusted exposures, limits, intraday peaks or guarantees of diversification.
 
 To inspect hypothetical gaps against the marked positions, provide a `scenario,symbol,shock` CSV and run:

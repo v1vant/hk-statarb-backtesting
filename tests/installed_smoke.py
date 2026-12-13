@@ -29,7 +29,7 @@ def main():
         checkout=Path(__file__).resolve().parents[1]
         if installed_path.is_relative_to(checkout):
             raise RuntimeError('smoke test requires a non-editable installation outside the checkout')
-        modules=['statarb','statarb.attach_volume','statarb.audit','statarb.benchmark','statarb.bootstrap',
+        modules=['statarb','statarb.attach_volume','statarb.attribution','statarb.audit','statarb.benchmark','statarb.bootstrap',
                  'statarb.diagnostics','statarb.drawdowns','statarb.expand_metadata','statarb.exposure','statarb.hk_fee_estimate',
                  'statarb.ingest','statarb.liquidity','statarb.merge_csv','statarb.manifest','statarb.market_exposure','statarb.nested',
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
@@ -103,6 +103,8 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
             writer.writerows([['sector','A',-.1],['sector','B',.1]])
         run('statarb.stress','--exposure',path('exposure.json'),'--group-scenarios',path('group-scenarios.csv'),
             '--output',path('group-stress.json'))
+        run('statarb.attribution','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
+            '--selection-report',path('portfolio.json'),'--output',path('attribution.json'))
         run('statarb.portfolio_liquidity','--portfolio',path('daily.csv'),'--pair-daily',path('sleeves.csv'),
             '--selection-report',path('portfolio.json'),'--symbol-volumes',path('volumes.csv'),
             '--output',path('liquidity.json'))
