@@ -27,10 +27,16 @@ class AttachVolumeTests(unittest.TestCase):
                '--source','synthetic','--price-basis','raw','--output',self.prices,'--volumes',self.volumes,
                '--manifest',self.path('merge.json')]
         subprocess.run(merge,check=True,capture_output=True,text=True)
-        with open(self.metadata,'w',newline='') as f:
-            w=csv.writer(f); w.writerow(['date','symbol','eligible','shortable','lot','dividend','split','group'])
+        reference=self.path('reference.csv'); actions=self.path('actions.csv')
+        with open(reference,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(['symbol','effective_date','eligible','shortable','lot','group'])
+            w.writerows([[symbol,'2019-01-01',1,1,1,'test'] for symbol in ('X','Y')])
+        with open(actions,'w',newline='') as f:
+            w=csv.writer(f); w.writerow(['date','symbol','dividend','split'])
             for bar in bars:
-                for symbol in ('X','Y'): w.writerow([bar.date,symbol,1,1,1,0,1,'test'])
+                for symbol in ('X','Y'): w.writerow([bar.date,symbol,0,1])
+        subprocess.run([sys.executable,'-m','statarb.expand_metadata','--prices',self.prices,'--reference',reference,
+                        '--actions',actions,'--output',self.metadata],check=True,capture_output=True,text=True)
 
     def test_join_and_run_volume_constrained_universe(self):
         cmd=[sys.executable,'-m','statarb.attach_volume','--prices',self.prices,'--metadata',self.metadata,

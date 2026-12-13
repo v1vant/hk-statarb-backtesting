@@ -112,7 +112,16 @@ python3 -m statarb.merge_csv --symbol 0005.HK /data/0005.csv --symbol 0011.HK /d
 
 The input order determines symbol order. Column names default to lowercase `date`, `close`, `open` and `volume`; for another vendor schema, pass for example `--date-column Date --close-column Close --open-column Open --volume-column Volume`. The same explicit mapping applies to every symbol file and is recorded in the manifest. Requesting `--opens` or `--volumes` requires the mapped column in every source file. A mapped adjusted-close column does not make raw opens or volumes adjusted: ensure all fields and any corporate-action inputs use compatible conventions. Blank cells and absent symbol dates remain blank; zero volume remains zero. With `--expected-sessions`, supply the complete intended period as a sorted `date` CSV, and source rows outside that calendar cause an error. Without it, the union of dates in the files is used, so a day missing from every source cannot be detected. The report records source-file hashes, the declared price basis and missing counts; the declaration does not verify the provider's actual adjustment policy, currency, time zone or rights.
 
-Wide opens can be passed to a universe runner, and wide volumes can be used with liquidity diagnostics. They do not constitute the complete point-in-time metadata required for eligibility, borrow or actions; supply those separately. To add complete wide volumes to an existing metadata file that does not yet contain `volume`, run:
+Wide opens can be passed to a universe runner, and wide volumes can be used with liquidity diagnostics. They do not constitute the complete point-in-time metadata required for eligibility, borrow or actions; supply those separately. To expand a supplied point-in-time reference history into that metadata grid, provide `symbol,effective_date,eligible,shortable,lot` records (optional `borrow_limit`, `borrow_bps`, `group`, `tradable` and `dividend_withholding`) and a **complete** daily `date,symbol,dividend,split` action grid. The action file can also contain a complete daily `recall` column:
+
+```bash
+python3 -m statarb.expand_metadata --prices /tmp/universe.csv --reference /data/reference.csv \
+  --actions /data/daily-actions.csv --output /tmp/metadata.csv --report /tmp/metadata-build.json
+```
+
+For each symbol and date, the builder uses the most recent reference record effective on or before that date and records its date in `reference_effective_date`. Reference dates must increase within each symbol and cover its first price-grid date; later records are not used early. Every date/symbol needs an explicit action row, including zero dividends and split factor 1 when the source establishes no event. Missing, duplicate or unknown action records stop the build. Reference fields are assumed to remain valid until changed, so provide every relevant change, including the end of a halt, and ensure each value was applicable and available for the simulated decision. This expansion does not create historical membership, locates or actions from current data.
+
+To add complete wide volumes to an existing metadata file that does not yet contain `volume`, run:
 
 ```bash
 python3 -m statarb.attach_volume --prices /tmp/universe.csv --metadata /data/metadata.csv \
