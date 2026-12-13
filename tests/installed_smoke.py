@@ -34,7 +34,7 @@ def main():
                  'statarb.ingest','statarb.liquidity','statarb.manifest','statarb.market_exposure','statarb.nested',
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
                  'statarb.portfolio','statarb.portfolio_exposure','statarb.portfolio_liquidity',
-                 'statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.trades',
+                 'statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.stationarity','statarb.trades',
                  'statarb.universe','statarb.universe_sensitivity']
         for module in modules: run(module,'--help')
         generator='''import csv, sys

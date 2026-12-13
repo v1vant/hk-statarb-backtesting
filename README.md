@@ -253,6 +253,19 @@ For a nonzero or time-varying benchmark, add `--risk-free-csv /tmp/risk-free.csv
 
 The Bartlett estimate is a long-run approximation, **not** an exact finite-year compounded-return volatility, confidence interval, significance test, or correction for strategy selection. Results depend heavily on the chosen lag, sample size and return stationarity; zero variance gives an undefined Sharpe. Do not select lags after inspecting a final holdout. See [Lo, The Statistics of Sharpe Ratios](https://alo.mit.edu/research-page/the-statistics-of-sharpe-ratios/) for why serial correlation affects Sharpe scaling.
 
+## Formation stationarity diagnostics
+
+With the optional research dependencies installed, inspect the individual legs before interpreting cointegration results:
+
+```bash
+python3 -m statarb.stationarity --csv pair.csv --formation-end 2024-12-31 \
+  --regression c --adf-maxlag 5 --output /tmp/stationarity.json
+```
+
+The command runs [ADF](https://www.statsmodels.org/v0.14.6/generated/statsmodels.tsa.stattools.adfuller.html) and [KPSS](https://www.statsmodels.org/v0.14.6/generated/statsmodels.tsa.stattools.kpss.html) tests on each leg's log split-adjusted level and first log difference through the inclusive cutoff. It uses AIC lag selection for ADF and automatic lags for KPSS; `--regression c` uses a constant and `ct` includes a trend. The report records statistics, p-values, critical values, lags, library version, test failures and warnings. KPSS p-values can be bounded by the implementation's lookup table; inspect its warnings. Dividend adjustments are not applied to these series.
+
+ADF tests a unit-root null, while KPSS tests a level- or trend-stationarity null. Results depend on model specification, lag choice, sample size and structural changes; failure to reject is not proof, and checking these tests does not establish I(1), cointegration or profitability. These individual-series diagnostics do not use ordinary ADF p-values as a cointegration test for an estimated spread. They do not select pairs or alter strategy runs, and repeated searches across symbols, settings and windows introduce additional selection effects. Predeclare the formation window and preserve a separate holdout.
+
 ## Passive benchmark
 
 To compare a fixed pair's backtest against a long-only buy-and-hold allocation, use the same price file and start on the strategy result's first date:
