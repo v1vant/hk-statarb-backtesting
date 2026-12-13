@@ -117,6 +117,7 @@ class Config:
     signal_lag: int = 1
     max_entry_imbalance: float | None = None
     max_trade_loss: float | None = None
+    take_profit: float | None = None
     def __post_init__(self):
         if type(self.lookback) is not int or self.lookback < 2:
             raise ValueError('lookback must be an integer of at least two')
@@ -129,6 +130,8 @@ class Config:
             raise ValueError('invalid strategy configuration')
         if any(lot is not None and (isinstance(lot, bool) or not isinstance(lot, int) or lot <= 0) for lot in (self.lot_x, self.lot_y)):
             raise ValueError('board lots must be positive integers or None')
+        if self.take_profit is not None and (isinstance(self.take_profit,bool) or not isinstance(self.take_profit,(int,float)) or not isfinite(self.take_profit) or self.take_profit<=0):
+            raise ValueError('take_profit must be finite and positive')
         if self.max_trade_loss is not None and (isinstance(self.max_trade_loss,bool) or not isinstance(self.max_trade_loss,(int,float)) or not isfinite(self.max_trade_loss) or not 0 < self.max_trade_loss < 1):
             raise ValueError('max_trade_loss must be finite and in (0, 1)')
         if self.max_entry_imbalance is not None and (isinstance(self.max_entry_imbalance,bool) or not isinstance(self.max_entry_imbalance,(int,float)) or not isfinite(self.max_entry_imbalance) or not 0 <= self.max_entry_imbalance <= 1):
@@ -273,7 +276,7 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
         new_state=state
         exit_reason=''
         reject_reason=''
-        prior_trade_return=(rows[-1]['equity']/entry_equity-1) if state and config.max_trade_loss is not None else None
+        prior_trade_return=(rows[-1]['equity']/entry_equity-1) if state and (config.max_trade_loss is not None or config.take_profit is not None) else None
         if state == 0:
             if z is not None:
                 direction=1 if config.signal_mode == 'momentum' else -1
@@ -283,7 +286,8 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                 new_state=0
                 reject_reason='cooldown'
         else:
-            loss_stop = prior_trade_return is not None and prior_trade_return <= -config.max_trade_loss
+            loss_stop = config.max_trade_loss is not None and prior_trade_return <= -config.max_trade_loss
+            profit_target = config.take_profit is not None and prior_trade_return >= config.take_profit
             adverse_stop = (z is not None and config.stop_z is not None and
                             ((state == 1 and z <= -config.stop_z) or
                              (state == -1 and z >= config.stop_z)))
@@ -298,9 +302,9 @@ def backtest(bars: Sequence[Bar], alpha: float, beta: float, config: Config = Co
                                ((state == 1 and z <= config.exit) or
                                 (state == -1 and z >= -config.exit)))
             recalled = (qx < 0 and b.x_recall) or (qy < 0 and b.y_recall)
-            if recalled or loss_stop or adverse_stop or timed_exit or signal_exit:
+            if recalled or loss_stop or profit_target or adverse_stop or timed_exit or signal_exit:
                 new_state=0
-                exit_reason = 'borrow_recall' if recalled else 'trade_loss_stop' if loss_stop else 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
+                exit_reason = 'borrow_recall' if recalled else 'trade_loss_stop' if loss_stop else 'take_profit' if profit_target else 'z_stop' if adverse_stop else 'max_holding' if timed_exit else 'signal'
         # Scheduled final-bar liquidation uses the chosen fill and suppresses entry.
         if liquidate and index == len(bars)-1:
             new_state=0

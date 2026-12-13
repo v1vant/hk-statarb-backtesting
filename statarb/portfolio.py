@@ -236,7 +236,7 @@ def main():
     p.add_argument('--lookback',type=int,default=20); p.add_argument('--entry',type=float,default=2.); p.add_argument('--exit',type=float,default=.5)
     p.add_argument('--initial-cash',type=float,default=1_000_000.); p.add_argument('--gross',type=float,default=1.)
     p.add_argument('--lot-x',type=int); p.add_argument('--lot-y',type=int)
-    p.add_argument('--stop-z',type=float); p.add_argument('--max-trade-loss',type=float)
+    p.add_argument('--stop-z',type=float); p.add_argument('--max-trade-loss',type=float); p.add_argument('--take-profit',type=float)
     p.add_argument('--max-holding-bars',type=int); p.add_argument('--cooldown-bars',type=int,default=0)
     p.add_argument('--max-volume-fraction',type=float); p.add_argument('--max-entry-imbalance',type=float)
     p.add_argument('--commission-bps',type=float,default=3.); p.add_argument('--tax-bps',type=float,default=10.85)
@@ -262,7 +262,7 @@ def main():
         metadata=read_metadata(args.metadata,names,data,end_date=args.end_date) if args.metadata else None
         config=Config(strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,
                       fill_at=args.fill_at,lookback=args.lookback,entry=args.entry,exit=args.exit,initial_cash=args.initial_cash,
-                      gross=args.gross,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,
+                      gross=args.gross,lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars,
                       max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,
                       borrow_day_count=args.borrow_day_count)

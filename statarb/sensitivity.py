@@ -74,6 +74,7 @@ def main():
     parser.add_argument('--lot-y',type=int)
     parser.add_argument('--stop-z',type=float)
     parser.add_argument('--max-trade-loss',type=float,help='exit after prior-close loss exceeds this fraction of entry equity')
+    parser.add_argument('--take-profit',type=float,help='exit after prior-close gain reaches this fraction of entry equity')
     parser.add_argument('--max-holding-bars',type=int)
     parser.add_argument('--cooldown-bars',type=int,default=0)
     parser.add_argument('--commission-bps',type=float,default=3.)
@@ -98,7 +99,7 @@ def main():
         if args.max_volume_fraction is not None or args.impact_bps: require_volume(bars)
         config=Config(lookback=args.lookback,strategy=args.strategy,signal_mode=args.signal_mode,signal_scale=args.signal_scale,signal_lag=args.signal_lag,fill_at=args.fill_at,borrow_day_count=args.borrow_day_count,max_volume_fraction=args.max_volume_fraction,max_entry_imbalance=args.max_entry_imbalance,
                       entry=args.entry,exit=args.exit,gross=args.gross,initial_cash=args.initial_cash,
-                      lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,
+                      lot_x=args.lot_x,lot_y=args.lot_y,stop_z=args.stop_z,max_trade_loss=args.max_trade_loss,take_profit=args.take_profit,
                       max_holding_bars=args.max_holding_bars,cooldown_bars=args.cooldown_bars)
         schedule=read_schedule(args.fee_schedule) if args.fee_schedule else None
         x_schedule=read_schedule(args.fee_schedule_x) if args.fee_schedule_x else None

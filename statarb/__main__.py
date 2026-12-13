@@ -29,6 +29,7 @@ def main():
     p.add_argument('--exit',type=float,default=0.5)
     p.add_argument('--stop-z',type=float,help='adverse prior-close z-score stop')
     p.add_argument('--max-trade-loss',type=float,help='exit after prior-close loss exceeds this fraction of entry equity')
+    p.add_argument('--take-profit',type=float,help='exit after prior-close gain reaches this fraction of entry equity')
     p.add_argument('--max-holding-bars',type=int,help='maximum fill-to-fill holding intervals')
     p.add_argument('--cooldown-bars',type=int,default=0,help='full bars after exit with no new entries')
     p.add_argument('--commission-bps',type=float,default=3)
@@ -57,7 +58,7 @@ def main():
     if a.max_volume_fraction is not None or a.impact_bps: require_volume(bars)
     if a.formation < max(3,a.lookback) or len(bars)-a.formation < 3: p.error('formation must cover lookback and leave at least three test bars')
     train,test=bars[:a.formation],bars[a.formation:]
-    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_trade_loss=a.max_trade_loss,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,signal_scale=a.signal_scale,signal_lag=a.signal_lag,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction,max_entry_imbalance=a.max_entry_imbalance)
+    config=Config(lookback=a.lookback,strategy=a.strategy,entry=a.entry,exit=a.exit,lot_x=a.lot_x,lot_y=a.lot_y,stop_z=a.stop_z,max_trade_loss=a.max_trade_loss,take_profit=a.take_profit,max_holding_bars=a.max_holding_bars,cooldown_bars=a.cooldown_bars,signal_mode=a.signal_mode,signal_scale=a.signal_scale,signal_lag=a.signal_lag,fill_at=a.fill_at,borrow_day_count=a.borrow_day_count,max_volume_fraction=a.max_volume_fraction,max_entry_imbalance=a.max_entry_imbalance)
     alpha,beta=fit_ols(train) if a.strategy == "spread" else (0.0,1.0)
     schedule=read_schedule(a.fee_schedule) if a.fee_schedule else None
     x_schedule=read_schedule(a.fee_schedule_x) if a.fee_schedule_x else None
