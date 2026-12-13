@@ -96,8 +96,11 @@ with open(sys.argv[1],'w',newline='') as p, open(sys.argv[2],'w',newline='') as 
             '--output',path('orders.csv'))
         run('statarb.hk_fee_estimate','--csv',path('orders.csv'),'--output',path('fees.json'))
         run('statarb.drawdowns','--csv',path('daily.csv'),'--initial-equity','1000000','--output',path('drawdowns.json'))
+        with open(path('weights.csv'),'w',newline='',encoding='utf-8') as f:
+            writer=csv.writer(f); writer.writerow(['symbol','weight'])
+            writer.writerows([['X',.4],['Y',.3],['Z',.2],['W',.1]])
         run('statarb.universe_benchmark','--csv',path('wide.csv'),'--start-date',price_rows[80]['date'],
-            '--liquidate','--output',path('benchmark.csv'))
+            '--weights',path('weights.csv'),'--liquidate','--output',path('benchmark.csv'))
         run('statarb.relative_performance','--csv',path('daily.csv'),'--initial-equity','1000000',
             '--benchmark',path('benchmark.csv'),'--benchmark-initial-equity','1000000','--output',path('relative.json'))
         with open(path('portfolio.json'),encoding='utf-8') as f: report=json.load(f)

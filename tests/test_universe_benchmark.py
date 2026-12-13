@@ -9,7 +9,7 @@ from statarb import Bar, Costs
 from statarb.benchmark import buy_and_hold
 from statarb.fees import TaxRate, TaxSchedule
 from statarb.metadata import SymbolDay
-from statarb.universe_benchmark import universe_benchmark
+from statarb.universe_benchmark import read_weights, universe_benchmark
 
 
 class UniverseBenchmarkTests(unittest.TestCase):
@@ -36,6 +36,48 @@ class UniverseBenchmarkTests(unittest.TestCase):
         self.assertTrue(all(h['shares']==0 for h in holdings[-2:]))
         for row in rows:
             self.assertAlmostEqual(row['equity'],sum(h['equity'] for h in holdings if h['date']==row['date']))
+
+    def test_fixed_weights_match_pair_benchmark_and_validate_inputs(self):
+        weights={'X':.75,'Y':.25}
+        rows,holdings=universe_benchmark(self.names,self.data,1000,self.costs,weights=weights,
+                                         metadata=self.metadata,liquidate=True,dividend_withholding=.2)
+        bars=[Bar(day,values[0],values[1],x_split=2 if i==1 else 1,x_dividend=.5 if i==1 else 0,
+                  y_dividend=1 if i==1 else 0,x_dividend_withholding=.4 if i==1 else None,
+                  y_dividend_withholding=.1 if i==1 else None)
+              for i,(day,values) in enumerate(self.data)]
+        reference=buy_and_hold(bars,1000,.75,self.costs,liquidate=True,dividend_withholding=.2)
+        for actual,expected in zip(rows,reference):
+            self.assertAlmostEqual(actual['equity'],expected['equity'])
+            self.assertAlmostEqual(actual['fees'],expected['fees'])
+        self.assertGreater(holdings[0]['equity'],holdings[1]['equity'])
+        for invalid in ({'X':.2,'Y':.2},{'X':0,'Y':1},{'X':True},{'X':float('nan')},{'Z':1},{}):
+            with self.assertRaises(ValueError):
+                universe_benchmark(self.names,self.data,1000,self.costs,weights=invalid,metadata=self.metadata)
+        with self.assertRaisesRegex(ValueError,'cannot be combined'):
+            universe_benchmark(self.names,self.data,1000,self.costs,symbols=['X'],weights={'X':1})
+        with self.assertRaisesRegex(ValueError,'representable'):
+            universe_benchmark(self.names,self.data,1000,self.costs,weights={'X':1.0,'Y':1e-320})
+
+    def test_weighted_cli_and_duplicate_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            source=os.path.join(d,'prices.csv'); weights=os.path.join(d,'weights.csv')
+            output=os.path.join(d,'out.csv'); report=os.path.join(d,'report.json')
+            with open(source,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['date',*self.names]); w.writerows([day,*('' if v is None else v for v in vals)] for day,vals in self.data)
+            with open(weights,'w',newline='') as f:
+                w=csv.writer(f); w.writerow(['symbol','weight']); w.writerows([['X',.75],['Y',.25]])
+            cmd=[sys.executable,'-m','statarb.universe_benchmark','--csv',source,'--start-date','2024-01-02',
+                 '--weights',weights,'--output',output,'--report',report]
+            proc=subprocess.run(cmd,capture_output=True,text=True)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            with open(report) as f: info=json.load(f)
+            self.assertEqual(info['weighting'],'specified')
+            self.assertEqual(info['weights'],{'X':.75,'Y':.25})
+            self.assertEqual(len(info['weights_sha256']),64)
+            self.assertNotEqual(subprocess.run(cmd+['--symbols','X'],capture_output=True).returncode,0)
+            with open(weights,'a') as f: f.write('X,0.1\n')
+            with self.assertRaisesRegex(ValueError,'duplicate'): read_weights(weights)
+            self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
 
     def test_per_symbol_fees_and_fail_closed(self):
         schedules={'X':TaxSchedule((TaxRate('2023-01-01',10,20),)),
