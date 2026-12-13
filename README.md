@@ -28,6 +28,16 @@ python3 -m statarb --fill-at open --output open-results.csv
 
 Add `--report /tmp/pair-report.json` to save the full pair configuration, formation and result dates, fit and fold details, Python version, and SHA-256 hashes of the supplied price and fee files and generated daily output. The synthetic run records its generator parameters instead of an input hash. Retain the exact code revision and input files separately; the report does not verify data provenance or detect changes made while a run is in progress.
 
+To record the current research state alongside specific input and result files, create and later verify a manifest:
+
+```bash
+python3 -m statarb.manifest create --repo . --file prices /tmp/universe.csv \
+  --file report /tmp/portfolio-report.json --note "predeclared run" --output /tmp/run-manifest.json
+python3 -m statarb.manifest verify --manifest /tmp/run-manifest.json
+```
+
+The snapshot records the Git commit, Python version, and hashes of tracked and non-ignored untracked project files, including uncommitted contents. It also hashes each explicitly labelled file; verification reports changed, missing or added project files and changed or missing labelled files, and exits nonzero on a mismatch. An in-repository manifest excludes itself, and existing output files are not overwritten. Ignored files are **not** captured unless explicitly labelled. Project symlinks are recorded by link target text rather than following their targets; submodules and other non-file entries are unsupported. The manifest is a local integrity aid, not proof of data provenance, an immutable holdout, or a complete environment lock: installed dependencies, ignored files, external symlink targets and changes made while hashing need separate controls. Recorded labelled file paths are absolute and may need the original filesystem layout for verification.
+
 A dependency-free integration check exercises import, split handling, symbol-specific fees, open fills, distance-based universe selection, volume constraints, and the ledger and risk reports together:
 
 ```bash

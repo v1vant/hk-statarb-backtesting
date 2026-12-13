@@ -31,7 +31,7 @@ def main():
             raise RuntimeError('smoke test requires a non-editable installation outside the checkout')
         modules=['statarb','statarb.audit','statarb.benchmark','statarb.bootstrap',
                  'statarb.diagnostics','statarb.drawdowns','statarb.exposure','statarb.hk_fee_estimate',
-                 'statarb.ingest','statarb.liquidity','statarb.market_exposure','statarb.nested',
+                 'statarb.ingest','statarb.liquidity','statarb.manifest','statarb.market_exposure','statarb.nested',
                  'statarb.nested_portfolio','statarb.nested_universe','statarb.order_export',
                  'statarb.portfolio','statarb.portfolio_exposure','statarb.portfolio_liquidity',
                  'statarb.screen','statarb.sensitivity','statarb.serial_risk','statarb.trades',
