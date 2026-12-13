@@ -70,6 +70,29 @@ class NestedPortfolioTests(unittest.TestCase):
         for key in ('state', 'z', 'qx', 'qy', 'sizing_x', 'sizing_y'):
             self.assertEqual(details[0][key], new_details[0][key])
 
+    def test_validation_drawdown_filter_uses_only_inner_results(self):
+        with patch('statarb.universe.distance_screen', return_value=self.screen):
+            _, _, baseline, _ = self.run_nested()
+            losses = [-candidate['validation_metrics']['max_drawdown']
+                      for candidate in baseline[0]['candidates']]
+            self.assertGreater(max(losses), 0)
+            threshold = min(losses)
+            rows, _, folds, _ = nested_portfolio(self.names, self.data, 80, 20, 25,
+                self.base, self.costs, self.specs, max_validation_drawdown=threshold, **self.options)
+            for candidate, loss in zip(folds[0]['candidates'], losses):
+                self.assertEqual(candidate['status'], 'excess_drawdown' if loss > threshold else 'ok')
+            eligible = [c for c in folds[0]['candidates'] if c['status'] == 'ok']
+            self.assertEqual(folds[0]['selected_strategy'], max(eligible, key=lambda c: c['score'])['id'])
+            cash_rows, _, cash_folds, _ = nested_portfolio(self.names, self.data[:105], 80, 20, 25,
+                self.base, self.costs, self.specs, max_validation_drawdown=0, **self.options)
+            self.assertTrue(all(c['status'] == 'excess_drawdown' for c in cash_folds[0]['candidates']))
+            self.assertIsNone(cash_folds[0]['selected_strategy'])
+            self.assertTrue(all(r['equity'] == 10000 for r in cash_rows))
+            for invalid in (-.1, 1.1, float('nan'), True):
+                with self.assertRaises(ValueError):
+                    nested_portfolio(self.names, self.data, 80, 20, 25, self.base, self.costs,
+                                     self.specs, max_validation_drawdown=invalid, **self.options)
+
     def test_no_qualified_candidate_and_short_tail(self):
         specs = [dict(self.specs[0], entry=20)]
         with patch('statarb.universe.distance_screen', return_value=self.screen):
@@ -100,7 +123,8 @@ class NestedPortfolioTests(unittest.TestCase):
             cmd = [sys.executable, '-m', 'statarb.nested_portfolio', '--csv', source, '--candidates', candidates,
                    '--formation', '80', '--validation', '20', '--test-size', '25', '--objective', 'total_return',
                    '--min-trades', '0', '--screen-method', 'distance', '--max-distance', '1', '--max-pairs', '2',
-                   '--allocation', 'inverse_volatility', '--max-sleeve-fraction', '.3', '--output', output,
+                   '--allocation', 'inverse_volatility', '--max-sleeve-fraction', '.3',
+                   '--max-validation-drawdown', '1', '--output', output,
                    '--pair-daily', pairs, '--report', report, '--trades', trades]
             result = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -108,6 +132,7 @@ class NestedPortfolioTests(unittest.TestCase):
             with open(output, newline='') as f: daily = list(csv.DictReader(f))
             with open(trades, newline='') as f: ledger = list(csv.DictReader(f))
             self.assertEqual(len(info['folds']), 2)
+            self.assertEqual(info['max_validation_drawdown'], 1)
             self.assertTrue(all(len(f['selected_pairs']) == 2 for f in info['folds']))
             self.assertAlmostEqual(sum(float(t['net_pnl']) for t in ledger), float(daily[-1]['equity']) - 1_000_000, places=6)
             volumes = os.path.join(d, 'volumes.csv')

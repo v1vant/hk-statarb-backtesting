@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 from dataclasses import asdict, replace
 from itertools import groupby
 from pathlib import Path
@@ -17,7 +18,7 @@ from .trades import FIELDS as TRADE_FIELDS, trade_ledger
 
 
 def nested_portfolio(names, observations, formation, validation, test_size, base, costs, specs, *,
-                     objective='sharpe', min_trades=1, max_pairs=2, max_q=.05, metadata=None,
+                     objective='sharpe', min_trades=1, max_validation_drawdown=None, max_pairs=2, max_q=.05, metadata=None,
                      allow_missing=False, symbol_fees=None, open_observations=None,
                      fdr_method='bh', screen_method='cointegration', max_distance=.01,
                      same_group=False, min_avg_turnover=0., allocation_method='equal',
@@ -26,6 +27,10 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
     candidates=prepare_candidates(specs,base)
     if objective not in ('sharpe','total_return'): raise ValueError('objective must be sharpe or total_return')
     if type(min_trades) is not int or min_trades<0: raise ValueError('min_trades must be a nonnegative integer')
+    if max_validation_drawdown is not None and (isinstance(max_validation_drawdown,bool) or
+            not isinstance(max_validation_drawdown,(int,float)) or not math.isfinite(max_validation_drawdown) or
+            not 0<=max_validation_drawdown<=1):
+        raise ValueError('max_validation_drawdown must be a finite fraction in [0, 1]')
     if any(type(v) is not int for v in (formation,validation,test_size)) or validation<3 or test_size<3:
         raise ValueError('formation, validation and test_size must be integers; validation and test_size must be at least three')
     if formation-validation<max(20,max(c.lookback for _,c in candidates)):
@@ -67,7 +72,10 @@ def nested_portfolio(names, observations, formation, validation, test_size, base
                     for trade in trade_ledger(list(group))]
             count=sum(trade['status']=='closed' for trade in trades)
             score=performance[objective]
-            status='insufficient_trades' if count<min_trades else 'undefined_score' if score is None else 'ok'
+            status=('insufficient_trades' if count<min_trades else
+                    'excess_drawdown' if max_validation_drawdown is not None and
+                    -performance['max_drawdown']>max_validation_drawdown else
+                    'undefined_score' if score is None else 'ok')
             choices.append({'id':ident,'status':status,'score':score if status=='ok' else None,
                             'validation_metrics':performance,'closed_trades':count,
                             'validation_pairs':inner_folds[0]['selected_pairs'],
@@ -115,6 +123,7 @@ def main():
     p.add_argument('--allow-missing',action='store_true'); p.add_argument('--fill-at',choices=['open','close'],default='close')
     p.add_argument('--formation',type=int,default=200); p.add_argument('--validation',type=int,default=63); p.add_argument('--test-size',type=int,default=63)
     p.add_argument('--objective',choices=['sharpe','total_return'],required=True); p.add_argument('--min-trades',type=int,default=1)
+    p.add_argument('--max-validation-drawdown',type=float,help='maximum inner-validation drawdown as a positive fraction')
     p.add_argument('--max-pairs',type=int,default=2); p.add_argument('--max-sleeve-fraction',type=float)
     p.add_argument('--allocation',choices=['equal','inverse_volatility'],default='equal'); p.add_argument('--volatility-floor',type=float,default=.0001)
     p.add_argument('--screen-method',choices=['cointegration','distance'],default='cointegration')
@@ -146,7 +155,8 @@ def main():
         symbol_fees=read_symbol_schedules(args.symbol_fees) if args.symbol_fees else None
         costs=Costs(args.commission_bps,args.tax_bps,args.slippage_bps,args.borrow_bps,common,impact_bps_at_full_volume=args.impact_bps)
         rows,pairs,folds,tail=nested_portfolio(names,data,args.formation,args.validation,args.test_size,base,costs,specs,
-                    objective=args.objective,min_trades=args.min_trades,max_pairs=args.max_pairs,max_q=args.max_q,
+                    objective=args.objective,min_trades=args.min_trades,max_validation_drawdown=args.max_validation_drawdown,
+                    max_pairs=args.max_pairs,max_q=args.max_q,
                     metadata=metadata,allow_missing=args.allow_missing,symbol_fees=symbol_fees,open_observations=opens,
                     fdr_method=args.fdr_method,screen_method=args.screen_method,max_distance=args.max_distance,
                     same_group=args.same_group,min_avg_turnover=args.min_avg_turnover,allocation_method=args.allocation,
@@ -158,7 +168,8 @@ def main():
                 'symbol_fees_sha256':file_hash(args.symbol_fees) if args.symbol_fees else None,
                 'symbols':names,'input_start':data[0][0],'input_end':data[-1][0],'end_date':args.end_date,
                 'formation_bars':args.formation,'validation':args.validation,'test_size':args.test_size,
-                'objective':args.objective,'min_trades':args.min_trades,'max_pairs':args.max_pairs,
+                'objective':args.objective,'min_trades':args.min_trades,'max_validation_drawdown':args.max_validation_drawdown,
+                'max_pairs':args.max_pairs,
                 'allocation_method':args.allocation,'volatility_floor':args.volatility_floor,'max_sleeve_fraction':args.max_sleeve_fraction,
                 'screen_method':args.screen_method,'fdr_method':args.fdr_method if args.screen_method=='cointegration' else None,
                 'max_q':args.max_q if args.screen_method=='cointegration' else None,

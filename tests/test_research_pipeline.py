@@ -81,6 +81,30 @@ class ResearchPipelineTests(unittest.TestCase):
             self.assertTrue(all(fold['selected'] is not None for fold in nested_details['folds']))
             self.assertAlmostEqual(nested_trades['summary']['closed_net_pnl'],
                                    nested_details['metrics']['total_return']*1000000,places=6)
+            portfolio_daily=path('nested-portfolio.csv'); portfolio_pairs=path('nested-pairs.csv')
+            portfolio_report=path('nested-portfolio.json'); portfolio_trades=path('nested-portfolio-trades.csv')
+            run('statarb.nested_portfolio','--csv',wide,'--metadata',meta,'--opens',opens,'--fill-at','open',
+                '--symbol-fees',fees,'--screen-method','distance','--max-distance','1','--candidates',candidates,
+                '--formation','80','--validation','20','--test-size','25','--objective','total_return',
+                '--min-trades','0','--max-volume-fraction','.1','--impact-bps','100',
+                '--borrow-day-count','calendar','--max-sleeve-fraction','.4',
+                '--output',portfolio_daily,'--pair-daily',portfolio_pairs,'--report',portfolio_report,
+                '--trades',portfolio_trades)
+            run('statarb.portfolio_exposure','--portfolio',portfolio_daily,'--pair-daily',portfolio_pairs,
+                '--selection-report',portfolio_report,'--output',path('nested-portfolio-exposure.json'))
+            run('statarb.portfolio_liquidity','--portfolio',portfolio_daily,'--pair-daily',portfolio_pairs,
+                '--selection-report',portfolio_report,'--symbol-volumes',volumes,
+                '--output',path('nested-portfolio-liquidity.json'))
+            with open(portfolio_report) as f: portfolio_details=json.load(f)
+            with open(portfolio_trades,newline='') as f: portfolio_ledger=list(csv.DictReader(f))
+            self.assertEqual(len(portfolio_details['folds']),2)
+            self.assertTrue(all(fold['selected_strategy'] is not None for fold in portfolio_details['folds']))
+            self.assertTrue(all(fold['reserve_cash'] > 0 for fold in portfolio_details['folds']))
+            self.assertGreater(portfolio_details['metrics']['impact_cost'],0)
+            self.assertAlmostEqual(sum(float(t['net_pnl']) for t in portfolio_ledger),
+                                   portfolio_details['metrics']['total_return']*1000000,places=6)
+            self.assertAlmostEqual(sum(float(t['impact_cost']) for t in portfolio_ledger),
+                                   portfolio_details['metrics']['impact_cost'])
             for row in daily_rows:
                 if row['signal_date']: self.assertLess(row['signal_date'],row['date'])
                 if row['sizing_date']: self.assertLess(row['sizing_date'],row['date'])
